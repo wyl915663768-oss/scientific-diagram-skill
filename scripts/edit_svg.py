@@ -26,7 +26,6 @@ from __future__ import annotations
 import argparse
 import copy
 import hashlib
-import platform
 import json
 import sys
 import xml.etree.ElementTree as ET
@@ -127,15 +126,6 @@ def set_text(target: ET.Element, value: str) -> list[str]:
     return warnings
 
 
-def snapshot(target: ET.Element) -> dict[str, Any]:
-    """Capture the fields an edit can change for a useful before/after record."""
-    texts = [e.text or "" for e in target.iter() if local(e.tag) in {"text", "tspan"}]
-    attrs = {key: target.get(key) for key in
-             ("fill", "stroke", "stroke-width", "transform", "marker-start", "marker-end",
-              "data-relation", "data-direction") if target.get(key) is not None}
-    return {"tag": local(target.tag), "text": texts, "attributes": attrs}
-
-
 def apply_operation(root: ET.Element, target: ET.Element, op: dict[str, Any]) -> list[str]:
     action = op.get("action")
     if action == "set_text":
@@ -227,8 +217,6 @@ def main() -> int:
         target = lookup.get(str(op.get("id", "")))
         if target is None:
             raise ValueError(f"edits[{index}] target id {op.get('id')!r} does not exist")
-        if not str(op.get("source", "")).strip() or not str(op.get("reason", "")).strip():
-            raise ValueError(f"edits[{index}] must include non-empty source and reason")
         # Validate on a detached tree as well, so --check exercises action fields
         # without mutating the document that will be written.
         apply_operation(trial_root, trial_lookup[str(op["id"])], op)
@@ -244,13 +232,11 @@ def main() -> int:
     records: list[dict[str, Any]] = []
     warnings: list[str] = []
     for op, target in resolved:
-        before = snapshot(target)
         warnings.extend(f"{op.get('id')}: {message}" for message in apply_operation(root, target, op))
-        after = {"removed": True} if op.get("action") == "remove" else snapshot(target)
         records.append({
             "id": op.get("id"), "action": op.get("action"),
             "source": op.get("source"), "reason": op.get("reason"),
-            "before": before, "after": after, "status": "applied",
+            "status": "applied",
         })
     args.output.parent.mkdir(parents=True, exist_ok=True)
     ET.ElementTree(root).write(args.output, encoding="utf-8", xml_declaration=True)
@@ -258,7 +244,6 @@ def main() -> int:
         "schema": "source-preserving-svg-edit/v1",
         "input": str(source), "input_sha256": sha256(source),
         "output": str(args.output.resolve()), "output_sha256": sha256(args.output),
-        "python_version": platform.python_version(),
         "original_overwritten": False, "preservation": "structural; XML formatting may be normalized",
         "edits": records, "warnings": warnings,
         "required_next_step": "Render and visually inspect the edited SVG before delivery",

@@ -1,98 +1,48 @@
 # Source-bound scientific figures
 
-Reusable agent Skill for turning real research material into traceable, editable
-scientific schematics and data figures. The package targets Playground
-`challenge-98e5a474`; it does not include prepared answers for the evaluator's
-fixed cases.
+面向 Bohrium Playground `challenge-98e5a474` 的可复用 Agent Skill：从真实科研材料生成或编辑可溯源、可继续编辑的关系示意图与数据图表，并交付真实 SVG/PNG/PDF、来源记录、变更记录和机器可读验证结果。
 
-## What it covers
+## 相比上一版的实质改进
 
-- New relationship diagrams rendered as layered, editable SVG with PNG/PDF
-  previews.
-- Targeted edits to existing SVG elements by stable ID, with the original kept
-  intact and per-edit before/after records.
-- Scatter, line, and categorical bar plots driven directly from source CSV, with
-  no imputation or aggregation and a row-level data-to-mark mapping.
-- Existing SVG export to real PNG/PDF, with optional EPS/TIFF where the required
-  renderer is installed.
-- Contract, provenance, editable-vector, preview-file, and package-limit checks.
+- 示意图：支持激活箭头、抑制 T 型端、结合/包含等关系，以及实体重叠和图例一致性校验。
+- 编辑：新增 `edit_svg.py`，按稳定元素 ID 修改文字、属性、位置与关系，保留原件和未修改对象，输出逐项变更记录。
+- 图表：新增多序列 scatter/line/bar、数值/类别横轴、误差列、色盲安全配色，以及逐点 CSV 行号映射。
+- 导出与交付：新增已有 SVG 的 PNG/PDF 导出器，以及合同字段、文件存在性、SVG 结构、PDF 可选文字的最终校验器。
 
-Scientific decisions remain evidence-bound: scripts check structure and files;
-they cannot decide whether a biological mechanism or interpretation is true.
+这些工具负责确定性的绘制与检查；科学实体、关系和数值仍须由 Agent 回到实际来源逐项核对。
 
-## Package contents
+## 文件
 
 ```text
 SKILL.md
-SUBMISSION.md
-GITHUB_URL.txt
-requirements.txt
-scripts/render_diagram.py
-scripts/edit_svg.py
-scripts/render_chart.py
-scripts/export_svg.py
-scripts/validate_outputs.py
-scripts/validate_skill_package.py
-references/diagram-spec-schema.md
-references/editing-and-result.md
-references/export-checklist.md
-references/relationship-semantics.md
-examples/example_spec.json
-examples/example_edits.json
+scripts/render_diagram.py       # 新示意图：SVG + PNG + PDF + 校验
+scripts/edit_svg.py            # 保留源结构的定向 SVG 编辑 + 变更记录
+scripts/render_chart.py        # 真实 CSV 驱动图表 + 数据映射
+scripts/export_svg.py          # 已有 SVG 的真实 PNG/PDF 导出
+scripts/validate_outputs.py    # 最终合同和产物检查
+references/                    # 规范、关系语法、编辑合同与导出清单
+examples/                      # 明确标注为合成接口示例的输入
 ```
 
-The examples use synthetic labels and are interface demonstrations only.
+## 依赖
 
-## Requirements and setup
+- Python 3.10+。
+- `render_diagram.py` 的 SVG 输出仅需标准库；PNG/PDF 预览需要 matplotlib。
+- `render_chart.py` 需要 matplotlib。
+- `export_svg.py` 需要 CairoSVG、rsvg-convert 或 Inkscape 之一；没有可用后端时会失败并如实报告，不伪造导出件。
+- 最终 PDF 文字检查优先使用运行时的 `pdftotext`。
 
-- Python 3.10 or newer.
-- Install required plotting dependency: `python3 -m pip install -r requirements.txt`.
-- `render_diagram.py` and `render_chart.py` need Matplotlib for image/PDF
-  previews. SVG schematic generation itself uses the Python standard library.
-- `export_svg.py` uses CairoSVG, `rsvg-convert`, or Inkscape for PNG/PDF. Install
-  optional Python backends with `python3 -m pip install 'CairoSVG>=2.7,<3'
-  'Pillow>=10,<13'`; EPS requires the Inkscape CLI. Each output is recorded.
-- `pdftotext` and `pdffonts` (Poppler) improve PDF text/font inspection. When
-  absent, validation marks those checks unverified instead of claiming success.
-
-## Minimal synthetic example
+## 最小示例（合成数据，非正式案例结果）
 
 ```bash
-python3 scripts/render_diagram.py \
-  --spec examples/example_spec.json --check
-python3 scripts/render_diagram.py \
-  --spec examples/example_spec.json --out /tmp/sci-example
-python3 scripts/edit_svg.py \
-  --input /tmp/sci-example/diagram.svg \
-  --edits examples/example_edits.json \
-  --output /tmp/sci-example/edited.svg
-python3 scripts/export_svg.py \
-  --input /tmp/sci-example/edited.svg --out /tmp/sci-example/edited --dpi 300
+python3 scripts/render_diagram.py --spec examples/example_spec.json --check
+python3 scripts/render_diagram.py --spec examples/example_spec.json --out /tmp/sci-example
+
+python3 scripts/edit_svg.py --input /tmp/sci-example/diagram.svg \
+  --edits examples/example_edits.json --output /tmp/sci-example/edited.svg
+
+python3 scripts/export_svg.py --input /tmp/sci-example/edited.svg \
+  --out /tmp/sci-example/edited --dpi 300
 ```
 
-For source data, use `render_chart.py --help` for its required CSV column and
-label arguments. Line series are ordered by x for plotting; CSV line numbers are
-retained in the mapping. Bar plots reject repeated category/series pairs because
-overlapping bars would hide observations. Use a source-authorized summary table
-or a point plot for replicates; the Skill never computes a summary statistic.
-
-## Full case workflow
-
-Read `SKILL.md` and its referenced checklists first. The agent must inspect the
-actual case contract and materials, build an evidence manifest, generate or edit
-the figure, inspect real rendered previews, preserve all original contract
-fields in `result.json`, then run `validate_outputs.py`. Run
-`validate_skill_package.py .` before packaging. A successful structural check is
-not a scientific correctness certification.
-
-## Limits
-
-- The tools do not infer scientific truth, choose statistical tests, compute
-  summaries, or invent missing values.
-- Renderer support depends on installed programs. Unsupported formats fail
-  explicitly and are recorded; SVG alone is not described as a successful PDF or
-  raster export.
-- Color-space conversion to CMYK is not automatic. Follow the target journal's
-  specification and record any conversion tool and settings.
-- A human or domain-aware reviewer must inspect relationships, clipping,
-  collisions, labels, legend mapping, and source evidence.
+正式运行时必须从 `/input/case.json`、`task.md` 和真实材料构建输入，不得把示例当作科学答案。

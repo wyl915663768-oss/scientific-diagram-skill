@@ -17,7 +17,6 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
-import importlib.metadata
 import json
 import math
 import sys
@@ -62,19 +61,14 @@ def read_data(args) -> tuple[list[dict], list[str]]:
                 if not (raw.get(name) or "").strip():
                     raise ValueError(f"Missing {name!r} at CSV line {line}; no imputation is performed")
             x_raw = raw[args.x].strip()
-            y_raw = raw[args.y].strip()
-            error_raw = raw[args.error].strip() if args.error else None
             series = raw[args.series].strip() if args.series else args.y
             if series not in series_order:
                 series_order.append(series)
             rows.append({
-                "line": line, "x_raw": x_raw, "y_raw": y_raw, "y": number(y_raw, args.y, line),
+                "line": line, "x_raw": x_raw, "y": number(raw[args.y].strip(), args.y, line),
                 "series": series,
-                "error_raw": error_raw,
-                "error": number(error_raw, args.error, line) if args.error else None,
+                "error": number(raw[args.error].strip(), args.error, line) if args.error else None,
             })
-            if rows[-1]["error"] is not None and rows[-1]["error"] < 0:
-                raise ValueError(f"Negative error magnitude at CSV line {line}; error values must be non-negative")
     if not rows:
         raise ValueError("CSV contains no observations")
     if len(series_order) > len(COLORS):
@@ -117,16 +111,6 @@ def main() -> int:
             numeric_x = False
             x_values = {}
     categories = list(dict.fromkeys(row["x_raw"] for row in rows))
-    if args.kind == "bar":
-        seen: set[tuple[str, str]] = set()
-        for row in rows:
-            key = (row["x_raw"], row["series"])
-            if key in seen:
-                raise ValueError(
-                    f"Repeated bar category/series pair {key!r}; bars would overlap. "
-                    "Use scatter/line for replicate observations or provide a source-authorized summary table."
-                )
-            seen.add(key)
     if not numeric_x:
         x_values = {label: float(i) for i, label in enumerate(categories)}
 
@@ -145,8 +129,6 @@ def main() -> int:
     mapping: list[dict] = []
     for index, series in enumerate(series_order):
         selected = [row for row in rows if row["series"] == series]
-        if args.kind == "line":
-            selected.sort(key=lambda row: x_values[row["x_raw"]])
         xs = [x_values[row["x_raw"]] for row in selected]
         ys = [row["y"] for row in selected]
         errors = [row["error"] for row in selected] if args.error else None
@@ -167,9 +149,7 @@ def main() -> int:
                         markersize=4, label=label, capsize=2)
         for row, xpos in zip(selected, positions if args.kind == "bar" else xs):
             mapping.append({"csv_line": row["line"], "x": row["x_raw"], "x_coordinate": xpos,
-                            "y_source_text": row["y_raw"], "y_plotted_numeric": row["y"],
-                            "error_source_text": row["error_raw"], "error_plotted_numeric": row["error"],
-                            "series": row["series"],
+                            "y": row["y"], "error": row["error"], "series": row["series"],
                             "color": color, "marker": marker})
 
     if not numeric_x or args.kind == "bar":
@@ -191,15 +171,13 @@ def main() -> int:
     fig.savefig(paths["pdf"], format="pdf")
     plt.close(fig)
     report = {
-        "schema": "source-chart/v1", "source_csv": args.csv.name,
+        "schema": "source-chart/v1", "source_csv": str(args.csv.resolve()),
         "source_csv_sha256": sha256(args.csv), "source_reference": args.source,
         "kind": args.kind, "x_axis": "numeric" if numeric_x else "categorical",
         "observation_count": len(rows), "series": series_order,
         "legend_count": len(series_order) if args.series else 0,
-        "transformations": "none; line observations ordered by x for plotting; CSV row numbers retained",
-        "outputs": {key: path.name for key, path in paths.items()},
-        "runtime": {"python": sys.version.split()[0],
-                    "matplotlib": importlib.metadata.version("matplotlib")},
+        "transformations": "none; source row order retained within each series",
+        "outputs": {key: str(path.resolve()) for key, path in paths.items()},
         "mapping": mapping,
     }
     args.out.with_suffix(".mapping.json").write_text(

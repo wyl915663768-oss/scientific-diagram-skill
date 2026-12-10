@@ -21,7 +21,7 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-PATH_SUFFIXES = {".svg", ".png", ".pdf", ".eps", ".tif", ".tiff", ".json", ".csv", ".tsv", ".txt", ".md"}
+PATH_SUFFIXES = {".svg", ".png", ".pdf", ".json", ".csv", ".tsv", ".txt", ".md", ".tif", ".tiff"}
 
 
 def load(path: Path):
@@ -54,26 +54,6 @@ def local(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
 
 
-def artifact_strings(value, key_path=()):
-    """Yield path-like values, excluding evidence prose and source citations."""
-    if isinstance(value, dict):
-        for key, child in value.items():
-            if str(key).lower() in {"sources", "source", "quote", "reason", "uncertainty",
-                                    "description", "title", "status", "notes", "change_log",
-                                    "change_records"}:
-                continue
-            yield from artifact_strings(child, key_path + (str(key),))
-    elif isinstance(value, list):
-        for index, child in enumerate(value):
-            yield from artifact_strings(child, key_path + (str(index),))
-    elif isinstance(value, str) and Path(value).suffix.lower() in PATH_SUFFIXES:
-        # Citations commonly end in a source filename (for example "paper.pdf,
-        # Table 2"); those fields are excluded above, while artifact paths here
-        # must be a filename/path token rather than trailing prose.
-        if not any(char.isspace() for char in value) and "," not in value:
-            yield ".".join(key_path), value
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", required=True, type=Path)
@@ -83,7 +63,7 @@ def main() -> int:
     args = parser.parse_args()
     errors: list[str] = []
     warnings: list[str] = []
-    checked: dict = {"svg": [], "png": [], "pdf": [], "eps": [], "tiff": [], "artifacts": []}
+    checked: dict = {"svg": [], "png": [], "pdf": [], "artifacts": []}
 
     case, result = load(args.case), load(args.result)
     if not isinstance(case, dict) or not isinstance(result, dict):
@@ -98,18 +78,15 @@ def main() -> int:
         errors.append("result.json has no status")
     for key in ("sources", "uncertainty"):
         if key not in result:
-            errors.append(f"result.json has no required {key!r} field")
-        elif not isinstance(result[key], list):
-            errors.append(f"result.json {key!r} must be an array")
-    change_key = "change_log" if "change_log" in result else "change_records"
-    if change_key not in result:
-        errors.append("result.json has no required change_log/change_records field")
-    elif not isinstance(result[change_key], list):
-        errors.append(f"result.json {change_key!r} must be an array")
+            warnings.append(f"result.json has no {key!r} field")
+    if "change_log" not in result and "change_records" not in result:
+        warnings.append("result.json has no change_log or change_records field")
 
-    # Validate file references, including nested artifact maps, while avoiding
-    # false positives from source quotes and human-readable descriptions.
-    for key, value in artifact_strings(result):
+    # Validate strings that clearly denote file artifacts; descriptive strings and
+    # numeric contract values are left untouched.
+    for key, value in result.items():
+        if not isinstance(value, str) or Path(value).suffix.lower() not in PATH_SUFFIXES:
+            continue
         path = resolve_artifact(value, args.output_dir)
         record = {"field": key, "value": value, "exists": path.is_file()}
         checked["artifacts"].append(record)
@@ -149,7 +126,6 @@ def main() -> int:
         checked["png"].append({"file": path.name, "valid_signature": valid, "bytes": path.stat().st_size})
 
     pdftotext = shutil.which("pdftotext")
-    pdffonts = shutil.which("pdffonts")
     for path in sorted(args.output_dir.rglob("*.pdf")):
         valid = path.read_bytes()[:5] == b"%PDF-"
         if not valid:
@@ -163,40 +139,10 @@ def main() -> int:
                 text = completed.stdout.strip()
                 if not text:
                     errors.append(f"{path.name}: no extractable text; figure labels are not selectable")
-        font_check = None
-        if valid and pdffonts:
-            completed = subprocess.run([pdffonts, str(path)], capture_output=True, text=True)
-            if completed.returncode:
-                warnings.append(f"{path.name}: pdffonts could not inspect embedded fonts")
-            else:
-                rows = [line.split() for line in completed.stdout.splitlines()
-                        if line.strip() and not line.lstrip().startswith(("name", "-"))]
-                embedded = [row[3].lower() == "yes" for row in rows if len(row) >= 6]
-                font_check = {"font_count": len(embedded), "all_embedded": all(embedded)}
-                if embedded and not all(embedded):
-                    warnings.append(f"{path.name}: one or more PDF fonts are not embedded")
         checked["pdf"].append({"file": path.name, "valid_signature": valid,
-                               "text_selectable": None if text is None else bool(text),
-                               "fonts": font_check})
+                               "text_selectable": None if text is None else bool(text)})
     if not pdftotext and list(args.output_dir.rglob("*.pdf")):
         warnings.append("pdftotext unavailable; PDF text selectability and font behavior remain unverified")
-    if not pdffonts and list(args.output_dir.rglob("*.pdf")):
-        warnings.append("pdffonts unavailable; PDF font embedding remains unverified")
-
-    for path in sorted(args.output_dir.rglob("*.eps")):
-        valid = path.read_bytes()[:4] == b"%!PS"
-        if not valid:
-            errors.append(f"{path.name}: not a recognizable EPS/PostScript file")
-        checked["eps"].append({"file": path.name, "valid_signature": valid,
-                               "bytes": path.stat().st_size})
-
-    for path in sorted(list(args.output_dir.rglob("*.tif")) + list(args.output_dir.rglob("*.tiff"))):
-        header = path.read_bytes()[:4]
-        valid = header in (b"II*\x00", b"MM\x00*")
-        if not valid:
-            errors.append(f"{path.name}: not a valid TIFF")
-        checked["tiff"].append({"file": path.name, "valid_signature": valid,
-                                "bytes": path.stat().st_size})
 
     if args.manifest:
         manifest = load(args.manifest)

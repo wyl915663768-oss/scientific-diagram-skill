@@ -4,15 +4,14 @@
 
 | 项 | 要求 | 检查方法 |
 |-|-|-|
-| 分辨率 | 彩色/灰度图 ≥300 dpi，线图 ≥600 dpi | `render_diagram.py` 默认 300 dpi；线图用 `--dpi 600`；核对像素尺寸与实际版面尺寸 |
-| 字体嵌入 | PDF 全部字体嵌入（TrueType/Type 42） | `pdffonts diagram.pdf` 检查每个字体的 `emb` 列；验证器有 `pdffonts` 时记录检查，无工具则标为未验证 |
+| 分辨率 | 彩色/灰度图 ≥300 dpi，线图 ≥600 dpi | `render_diagram.py` 默认 300 dpi；线图用 `--dpi 600` |
+| 字体嵌入 | PDF 全部字体嵌入（TrueType/Type 42） | `pdffonts diagram.pdf` 应无 `no`；本脚本已设 `pdf.fonttype=42` |
 | 字体可选 | SVG/PDF 文字必须是可选的文本，不是路径 | SVG 用真实 `<text>`；`pdftotext diagram.pdf -` 能抽出文字 |
 | 图层可拆 | SVG 按 layer-groups/edges/entities/legend/annotations 分层 | 打开 SVG 可见 Inkscape 图层 |
 | 最小字号 | ≥5 pt，主文字 7–9 pt | 规范中 `font_size` 自查 |
 | 最小线宽 | ≥0.5 pt | 规范中 `stroke_width` 自查 |
 | 色彩空间 | 投稿/在线 RGB；印刷 CMYK 需转色 | 明确目标期刊要求 |
 | 尺寸 | 单栏/双栏宽度（见下表） | `size_mm` 与目标期刊对照 |
-| 文件格式 | 按期刊要求提交 SVG/PDF/EPS/TIFF/PNG 中指定格式 | `export_svg.py --formats ...`；PNG/PDF 由可用 SVG 后端导出，EPS 需要 Inkscape，TIFF 需要 Pillow 和 PNG 后端；未安装时失败并记录，不得改扩展名伪装 |
 
 常见期刊栏宽（毫米）：Nature 单栏 89、双栏 183；Science 单栏 88、双栏 178；Cell 单栏 89、双栏 183；Elsevier 单栏 90、双栏 190。目标期刊未指定时，用 180×120 mm 左右的可读尺寸。
 
@@ -48,5 +47,3 @@
 - 图例项与数据分类一一对应；配色连续变量用单一色渐变并标注映射范围。
 - 坐标轴起点、断点、对数轴等表达必须与来源数据的分布一致，不刻意截断制造误导。
 - 数据更新后：只需改规范中的数值再重跑渲染器，图例/配色/坐标随之同步更新。
-
-格式能力取决于实际运行环境。脚本只报告已生成的格式；对期刊要求但当前后端不支持的格式，记录失败并保留 SVG 源件，不把“格式检查通过”写成“导出成功”。

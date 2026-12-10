@@ -43,7 +43,7 @@ description: >
  "certainty": "high|low|unresolved"}
 ```
 
-同时建立 `sources` 清单，为每份材料记录原始文件名、来源中明确给出的版本（没有就写 `not stated`）、实际文件 SHA-256、读取/抽取方式和页码或表格范围。每条元素证据引用这个清单中的 `ref`；版本号不明时用哈希标识文件版本，不要猜。照抄原文名称、数值和单位。直接证据、解释和假设分开记录；来源不支持方向时用无方向结合/关联，不自行补方向。数值不做未声明的舍入、归一化或聚合。结果中记录实际使用工具版本；`human_review` 只填真实发生的人工确认，未发生时明确写 `not performed`。
+照抄原文名称、数值和单位。直接证据、解释和假设分开记录；来源不支持方向时用无方向结合/关联，不自行补方向。数值不做未声明的舍入、归一化或聚合。
 
 ### 3. 按工作单生成或编辑
 
@@ -68,8 +68,6 @@ python3 "$SKILL_DIR/scripts/export_svg.py" --input /app/output/edited.svg \
 ```
 
 该工具保留未修改的 XML 子树、ID、图层和元数据，但 XML 格式可能被规范化。若原件不是可编辑 SVG，保留原件，记录转换方法与损失；只有无法编辑时才重绘，并明确标为重绘而非保留源文件编辑。
-
-按材料合同或目标期刊指定格式导出；不要无目的地产生所有格式。`export_svg.py` 支持 `--formats png pdf eps tiff`：PNG/PDF 需要 CairoSVG、rsvg-convert 或 Inkscape；EPS 需要 Inkscape；TIFF 需要 Pillow 和真实 PNG 渲染后端。只记录实际成功生成的文件，并检查 `.export.json` 中的工具、尺寸与失败项。
 
 **C. 来源数据图表**：从真实来源保留 CSV 副本和提取记录。`render_chart.py` 支持 scatter/line/bar、数值或类别横轴、多序列图例与可选误差列，不补值、不聚合：
 
@@ -98,9 +96,7 @@ python3 "$SKILL_DIR/scripts/validate_outputs.py" \
   --output-dir /app/output --manifest /app/output/entity_relationship_manifest.json
 ```
 
-该工具检查合同字段、文件存在性、SVG 可编辑结构、PNG/PDF/EPS/TIFF 文件签名、PDF 可选文本和可用时的字体嵌入；它不替代科学判断。修复 error，并保留 `validation_report.json`。warning 若无法消除，写入 uncertainty。
-
-源文件编辑记录必须逐项包含目标 ID、动作、来源、理由以及可观察到的 before/after 值；缺少来源或理由时 `edit_svg.py` 会拒绝整批编辑。交包前可运行 `python3 "$SKILL_DIR/scripts/validate_skill_package.py" "$SKILL_DIR"`，检查 UTF-8 文件数、大小、符号链接和必需 frontmatter。该检查不执行案例，也不证明图稿科学正确。
+该工具检查合同字段、文件存在性、SVG 可编辑结构、PNG/PDF 有效性和可提取文字；它不替代科学判断。修复 error，并保留 `validation_report.json`。warning 若无法消除，写入 uncertainty。
 
 ## 异常处理
 

@@ -37,7 +37,7 @@
 | `font_size` | number | 主文字字号（pt） |
 | `text_color` | string | 文字色 |
 | `dashed` | bool | 虚线边框（表示推测/非直接证据） |
-| `source` | object | 溯源：`{"ref":"paper.pdf","version":"not stated; sha256:…","page":3,"quote":"原文片段","certainty":"high"}` |
+| `source` | object | 溯源：`{"ref":"paper.pdf","page":3,"quote":"原文片段"}` |
 
 ## relationships
 
@@ -53,7 +53,7 @@
 | `label` | string | 边标注（如 "phosphorylates"），可省 |
 | `label_offset` | array | `[dx, dy]` 毫米，标注相对线段中点的偏移 |
 | `waypoints` | array | 可选 `[[x,y],...]` 毫米，强制折线路由（复杂流程图用） |
-| `source` | object | 溯源对象，同上；未给出版本时记录原文件 SHA-256，不能猜版本号 |
+| `source` | object | 溯源对象，同上 |
 
 方向映射见 `relationship-semantics.md`。默认 `arrow_head` 由 `type` 推导：activation/conversion/causal/flow→vee，inhibition→bar，其余→none。
 
@@ -67,7 +67,7 @@
 | `width`, `height` | number | 尺寸（毫米） |
 | `fill`, `stroke` | string | 底色/描边（一般低饱和浅色 + 虚线） |
 | `dashed` | bool | 建议 true（分组框常用虚线） |
-| `source` | object | 溯源，含版本/hash、页码或片段和 certainty |
+| `source` | object | 溯源 |
 
 分组表达「包含/组成」，不是画箭头。子实体放在组框内部。
 
