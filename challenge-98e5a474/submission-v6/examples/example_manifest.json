@@ -1,0 +1,24 @@
+{
+  "schema": "sci-manifest/v1",
+  "case_id": "synthetic-interface-example",
+  "title": "Synthetic provenance and layout example",
+  "sources": [
+    {"ref": "example_source.txt", "path": "example_source.txt", "version": "not stated"}
+  ],
+  "entities": [
+    {"id": "a", "label": "Entity A", "type": "kinase", "certainty": "high",
+     "source": {"ref": "example_source.txt", "quote": "Entity A activates Entity B"}},
+    {"id": "b", "label": "Entity B", "type": "protein", "certainty": "high",
+     "source": {"ref": "example_source.txt", "quote": "Entity A activates Entity B"}},
+    {"id": "c", "label": "Entity C", "type": "protein", "certainty": "high",
+     "source": {"ref": "example_source.txt", "quote": "Entity B inhibits Entity C"}}
+  ],
+  "relationships": [
+    {"id": "ab", "from": "a", "to": "b", "type": "activation", "certainty": "high",
+     "source": {"ref": "example_source.txt", "quote": "Entity A activates Entity B"}},
+    {"id": "bc", "from": "b", "to": "c", "type": "inhibition", "certainty": "high",
+     "source": {"ref": "example_source.txt", "quote": "Entity B inhibits Entity C"}}
+  ],
+  "data": [],
+  "uncertainty": []
+}

@@ -1,0 +1,6 @@
+# Python 3.9+ standard library for all included scripts, diagrams and data-chart SVGs.
+# Real PNG/PDF export requires one actual installed route:
+# CairoSVG; or rsvg-convert; or Inkscape; or LibreOffice + Poppler pdfinfo/pdftoppm.
+# Optional: Pillow for TIFF. Inkscape for EPS.
+# Optional inspection: pdftotext and pdffonts for PDF labels and embedded fonts.
+# No automatic installation; inspect actual environment/resources.yaml first.

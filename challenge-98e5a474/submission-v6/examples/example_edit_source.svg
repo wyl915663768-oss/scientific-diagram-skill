@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic interface example only; not scientific evidence. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="150" viewBox="0 0 360 150">
+  <defs />
+  <rect id="entity-a" x="25" y="50" width="90" height="36" rx="8" fill="#e8f0fe" stroke="#0072B2" />
+  <text id="entity-a-label" x="70" y="73" text-anchor="middle">Entity A</text>
+  <path id="edge-bc" d="M 115 68 L 240 68" fill="none" stroke="#D55E00" stroke-width="2" />
+  <text id="entity-b" x="285" y="73" text-anchor="middle">Entity B</text>
+  <text id="untouched-note" x="25" y="125">Preserve untouched content</text>
+</svg>

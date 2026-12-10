@@ -1,0 +1,30 @@
+{
+  "schema": "sci-diagram/v1",
+  "title": "Synthetic interface example — not scientific evidence",
+  "size_mm": {"width": 140, "height": 80},
+  "entities": [
+    {"id": "a", "label": "Entity A", "shape": "rounded_rect", "x": 25, "y": 35,
+     "width": 28, "height": 14, "fill": "#e8f0fe", "stroke": "#0072B2",
+     "source": {"ref": "synthetic interface example"}},
+    {"id": "b", "label": "Entity B", "shape": "rounded_rect", "x": 72, "y": 35,
+     "width": 28, "height": 14, "fill": "#e6f4ea", "stroke": "#009E73",
+     "source": {"ref": "synthetic interface example"}},
+    {"id": "c", "label": "Entity C", "shape": "rounded_rect", "x": 112, "y": 35,
+     "width": 24, "height": 14, "fill": "#fff0cf", "stroke": "#D55E00",
+     "source": {"ref": "synthetic interface example"}}
+  ],
+  "relationships": [
+    {"id": "ab", "from": "a", "to": "b", "type": "activation", "color": "#0072B2",
+     "source": {"ref": "synthetic interface example"}},
+    {"id": "bc", "from": "b", "to": "c", "type": "inhibition", "color": "#D55E00",
+     "source": {"ref": "synthetic interface example"}}
+  ],
+  "legend": [
+    {"kind": "edge", "label": "activation", "color": "#0072B2", "arrow_head": "vee"},
+    {"kind": "edge", "label": "inhibition", "color": "#D55E00", "arrow_head": "bar"},
+    {"kind": "node", "label": "Category A", "color": "#e8f0fe", "shape": "rounded_rect"},
+    {"kind": "node", "label": "Category B", "color": "#e6f4ea", "shape": "rounded_rect"},
+    {"kind": "node", "label": "Category C", "color": "#fff0cf", "shape": "rounded_rect"}
+  ],
+  "notes": {"legend": {"x": 100, "y": 60}}
+}
