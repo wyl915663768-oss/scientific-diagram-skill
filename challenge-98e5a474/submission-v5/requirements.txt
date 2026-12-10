@@ -1,0 +1,5 @@
+matplotlib>=3.7,<4
+# Optional: CairoSVG>=2.7,<3 enables SVG to PNG/PDF export.
+# Optional: Pillow>=10,<13 enables TIFF conversion from a real rendered PNG.
+# Optional: Inkscape CLI enables EPS export and can also render SVG to PNG/PDF.
+# rsvg-convert is an alternative SVG renderer for PNG/PDF.

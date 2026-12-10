@@ -1,0 +1,1 @@
+Synthetic interface example only. Entity A activates Entity B. Entity B inhibits Entity C. These statements are synthetic and are not scientific evidence.
