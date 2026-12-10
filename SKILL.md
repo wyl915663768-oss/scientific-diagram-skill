@@ -32,6 +32,15 @@ description: >
 
 读取 `case.json`、`task.md`，记录 `case_id` 和工作单类型。原样记录 `output_contract`/`outputContract` 的全部字段及模板；`result.json` 必须保留 `case_id` 和这些原始键，不改名、不遗漏。
 
+立即建立合同占位与真实输入哈希清单，已有 result 的值不会被覆盖：
+
+```bash
+python3 "$SKILL_DIR/scripts/scaffold_case.py" --case /input/case.json \
+  --input-dir /input --output-dir /app/output --inventory /app/work/case_inventory.json
+```
+
+合同字段的 `null` 只是未完成占位，交付前必须替换为实际产物或按合同说明缺失。不要用占位值宣称完成。
+
 列出材料文件并逐个读取：PDF 用 `pdftotext` 提取文字，同时渲染相关页面检查图形；表格读取真实列名、单位、缺失值和行号；已有 SVG 检查元素 ID、图层和文本；只有图片时用可用视觉工具检查。不要凭文件名猜测内容。
 
 ### 2. 建立可核对的科学清单
@@ -43,11 +52,28 @@ description: >
  "certainty": "high|low|unresolved"}
 ```
 
-照抄原文名称、数值和单位。直接证据、解释和假设分开记录；来源不支持方向时用无方向结合/关联，不自行补方向。数值不做未声明的舍入、归一化或聚合。
+同时建立 `sources` 清单，为每份材料记录原始文件名、来源中明确给出的版本（没有就写 `not stated`）、实际文件 SHA-256、读取/抽取方式和页码或表格范围。每条元素证据引用这个清单中的 `ref`；版本号不明时用哈希标识文件版本，不要猜。照抄原文名称、数值和单位。直接证据、解释和假设分开记录；来源不支持方向时用无方向结合/关联，不自行补方向。数值不做未声明的舍入、归一化或聚合。结果中记录实际使用工具版本；`human_review` 只填真实发生的人工确认，未发生时明确写 `not performed`。
+
+清单完成后先做原文证据核验，再进入绘制：
+
+```bash
+python3 "$SKILL_DIR/scripts/verify_provenance.py" \
+  --manifest /app/work/entity_relationship_manifest.json \
+  --source-root /input --out /app/output/provenance_report.json
+```
+
+该工具在真实 PDF/文本/CSV 中核对规范化后的原文引句，并检查声明的来源哈希、数据值和单位。mismatch 必须修正；扫描 PDF 或 OCR 无法逐字匹配时标 unresolved 并记录实际提取方式，不能把未核实项写成 high certainty。文本匹配只证明来源定位，不证明科学推理正确。证据与保真判定边界见 `SKILL_DIR/references/verification-and-evidence.md`。
 
 ### 3. 按工作单生成或编辑
 
-**A. 新关系示意图**：先按 `references/diagram-spec-schema.md` 写 `/app/work/diagram_spec.json`，再运行：
+**A. 新关系示意图**：可先用清单生成确定性布局初稿，减少坐标试错和重叠：
+
+```bash
+python3 "$SKILL_DIR/scripts/auto_layout.py" \
+  --manifest /app/work/entity_relationship_manifest.json --out /app/work/diagram_spec.json
+```
+
+该工具按有向关系生成从左到右的层级，保留来源、生成关系图例并报告循环或未建模的包含关系。它只是布局初稿：Agent 必须结合来源修正分组、标注、相对比例和复杂连线，不能接受自动布局代替科学判断。字段规范见 `references/diagram-spec-schema.md`，然后运行：
 
 ```bash
 python3 "$SKILL_DIR/scripts/render_diagram.py" --spec /app/work/diagram_spec.json --check
@@ -55,7 +81,7 @@ python3 "$SKILL_DIR/scripts/render_diagram.py" --spec /app/work/diagram_spec.jso
   --out /app/output --dpi 300
 ```
 
-得到分层可编辑 `diagram.svg`、真实 `diagram.png`、`diagram.pdf` 和 `render_report.json`。修复全部 error；overlap、图例不一致等 warning 必须逐项处理或说明。规范也复制到 `/app/output`。
+得到分层可编辑 `diagram.svg`、真实 `diagram.png`、`diagram.pdf` 和 `render_report.json`。默认 `--out` 若未生成 PNG/PDF 会以非零状态结束，报告 `status=partial` 和具体 `png_pdf_error`；只有显式 `--svg-only` 才允许仅交付 SVG，不能把该状态当作完整导出。修复全部 error；overlap、图例不一致等 warning 必须逐项处理或说明。规范也复制到 `/app/output`。
 
 **B. 保留源文件的 SVG 编辑**：保留原文件，输出到新路径。写 edits JSON，用稳定元素 ID 做文本替换、属性修改、移动、激活/抑制/结合关系及方向修改；每项编辑写 `source` 和 `reason`。详见 `SKILL_DIR/references/editing-and-result.md`。
 
@@ -65,9 +91,14 @@ python3 "$SKILL_DIR/scripts/edit_svg.py" --input ORIGINAL.svg --edits edits.json
   --output /app/output/edited.svg
 python3 "$SKILL_DIR/scripts/export_svg.py" --input /app/output/edited.svg \
   --out /app/output/edited --dpi 300
+python3 "$SKILL_DIR/scripts/verify_edit.py" --original ORIGINAL.svg \
+  --edited /app/output/edited.svg --edits edits.json \
+  --out /app/output/edit_preservation.json
 ```
 
-该工具保留未修改的 XML 子树、ID、图层和元数据，但 XML 格式可能被规范化。若原件不是可编辑 SVG，保留原件，记录转换方法与损失；只有无法编辑时才重绘，并明确标为重绘而非保留源文件编辑。
+该工具保留未修改的 XML 子树、ID、图层和元数据，但 XML 格式可能被规范化。`verify_edit.py` 独立比较原件与编辑件，拦截未授权 ID 的新增、删除和变更；只有移除目标子树及关系编辑器新增的 marker 属于允许变化。该报告是 source-preserving edit 的结构证据，仍需渲染检查。若原件不是可编辑 SVG，保留原件，记录转换方法与损失；只有无法编辑时才重绘，并明确标为重绘而非保留源文件编辑。
+
+按材料合同或目标期刊指定格式导出；不要无目的地产生所有格式。`export_svg.py` 支持 `--formats png pdf eps tiff`：PNG/PDF 需要 CairoSVG、rsvg-convert 或 Inkscape；EPS 需要 Inkscape；TIFF 需要 Pillow 和真实 PNG 渲染后端。只记录实际成功生成的文件，并检查 `.export.json` 中的工具、尺寸与失败项。
 
 **C. 来源数据图表**：从真实来源保留 CSV 副本和提取记录。`render_chart.py` 支持 scatter/line/bar、数值或类别横轴、多序列图例与可选误差列，不补值、不聚合：
 
@@ -93,15 +124,19 @@ python3 "$SKILL_DIR/scripts/render_chart.py" --csv ACTUAL.csv --x X_COLUMN --y Y
 ```bash
 python3 "$SKILL_DIR/scripts/validate_outputs.py" \
   --case /input/case.json --result /app/output/result.json \
-  --output-dir /app/output --manifest /app/output/entity_relationship_manifest.json
+  --output-dir /app/output --manifest /app/output/entity_relationship_manifest.json \
+  --provenance /app/output/provenance_report.json
 ```
 
-该工具检查合同字段、文件存在性、SVG 可编辑结构、PNG/PDF 有效性和可提取文字；它不替代科学判断。修复 error，并保留 `validation_report.json`。warning 若无法消除，写入 uncertainty。
+该工具检查合同字段、null 占位、文件存在性、SVG 可编辑结构、PNG/PDF/EPS/TIFF 文件签名、PDF 可选文本和可用时的字体嵌入，并要求 `provenance_report.json` 为 `ok=true`；它不替代科学判断。编辑任务额外传入 `--edit-preservation /app/output/edit_preservation.json`。修复 error，并保留 `validation_report.json`。warning 若无法消除，写入 uncertainty。最终结果还应包含 `provenance_report.json`；编辑任务包含 `edit_preservation.json`。合同字段仍为 null、必要证据未核验或源编辑存在未授权变化时，状态不得为 success。
+
+源文件编辑记录必须逐项包含目标 ID、动作、来源、理由以及可观察到的 before/after 值；缺少来源或理由时 `edit_svg.py` 会拒绝整批编辑。交包前可运行 `python3 "$SKILL_DIR/scripts/validate_skill_package.py" "$SKILL_DIR"`，检查 UTF-8 文件数、大小、符号链接和必需 frontmatter。该检查不执行案例，也不证明图稿科学正确。
 
 ## 异常处理
 
 - 材料缺失：列出缺失文件和受影响元素，状态为 partial/blocked（依合同），不补造。
 - 来源矛盾：并列记录原文与位置，按任务指定优先级处理；无优先级时保留不确定性，不擅自消解。
+- 证据核验不匹配：回到实际页码和原文修正引句或元素；不得通过降低校验标准、删来源或编造引句通过检查。
 - 数据与图例不符：回到实际序列/分类重建图例，不能靠删数据或改标签掩盖。
 - 字体或导出失败：保留 SVG，记录工具错误和未完成的格式，不把占位文件当成功。
 - 预算不足：立即保存当前真实产物、清单、变更记录和 partial `result.json`，再继续改善。
@@ -111,6 +146,11 @@ python3 "$SKILL_DIR/scripts/validate_outputs.py" \
 `SKILL_DIR/examples/example_spec.json` 是合成接口示例。运行：
 
 ```bash
+python3 "$SKILL_DIR/scripts/verify_provenance.py" \
+  --manifest "$SKILL_DIR/examples/example_manifest.json" \
+  --source-root "$SKILL_DIR/examples" --out /app/work/example_provenance.json
+python3 "$SKILL_DIR/scripts/auto_layout.py" \
+  --manifest "$SKILL_DIR/examples/example_manifest.json" --out /app/work/example_layout.json
 python3 "$SKILL_DIR/scripts/render_diagram.py" \
   --spec "$SKILL_DIR/examples/example_spec.json" --out /app/work/example
 ```

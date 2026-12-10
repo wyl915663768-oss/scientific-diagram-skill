@@ -11,9 +11,9 @@ Produces, from one spec (schema "sci-diagram/v1"):
 
 The SVG is the authoritative editable source; PNG/PDF are previews/exports of
 the same layout. Geometry is in millimetres; font sizes and stroke widths are in
-points (print-accurate). The script is dependency-light: SVG generation needs
-only the standard library; PNG/PDF use matplotlib when available and are skipped
-with an explicit warning otherwise (the SVG is still written).
+points (print-accurate). SVG generation needs only the standard library. A normal
+--out run requires real PNG/PDF and exits nonzero if either cannot be produced;
+use --svg-only only when explicitly requesting the SVG without previews.
 
 Usage:
   python3 render_diagram.py --spec diagram_spec.json --out OUTDIR [--dpi 300]
@@ -23,9 +23,11 @@ from __future__ import annotations
 
 import argparse
 import html
+import importlib.metadata
 import json
 import math
 import os
+import re
 import sys
 
 MM_PER_INCH = 25.4
@@ -48,7 +50,10 @@ def _num(v, key, default=None):
         return default
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         fail(f"{key} must be a number, got {v!r}")
-    return float(v)
+    value = float(v)
+    if not math.isfinite(value):
+        fail(f"{key} must be finite, got {v!r}")
+    return value
 
 
 def _str(v, key):
@@ -61,7 +66,7 @@ def _hex(v, key, default="#000000"):
     if v is None:
         return default
     s = str(v)
-    if not (s.startswith("#") and len(s) in (4, 7, 9)):
+    if not re.fullmatch(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})", s):
         fail(f"{key} must be a #hex colour, got {s!r}")
     return s
 
@@ -117,10 +122,18 @@ def validate(spec: Spec) -> list[tuple[str, str]]:
         shape = e.get("shape", "rounded_rect")
         if shape not in SHAPES:
             err(f"{tag}: shape {shape!r} not in {sorted(SHAPES)}")
-        for key in ("x", "y", "width", "height"):
+        for key in ("x", "y"):
+            _num(e.get(key), f"{tag}.{key}", None)
+            if e.get(key) is None:
+                err(f"{tag}: {key} is required")
+        for key in ("width", "height"):
             v = _num(e.get(key), f"{tag}.{key}", None)
             if v is None or v <= 0:
                 err(f"{tag}: {key} must be a positive number")
+        if all(isinstance(e.get(k), (int, float)) and math.isfinite(e[k]) for k in ("x", "y", "width", "height")):
+            if e["x"] - e["width"] / 2 < 0 or e["y"] - e["height"] / 2 < 0 or \
+               e["x"] + e["width"] / 2 > spec.width or e["y"] + e["height"] / 2 > spec.height:
+                warn(f"{tag}: entity extends beyond the canvas and may be clipped")
         if e.get("group") and e["group"] not in spec._group_ids:
             err(f"{tag}: group {e['group']!r} is not a defined group id")
         if not e.get("label"):
@@ -138,6 +151,16 @@ def validate(spec: Spec) -> list[tuple[str, str]]:
             warn(f"{tag}: self-loop (from==to) is not rendered well")
         if r.get("type") and r["type"] not in EDGE_TYPES:
             err(f"{tag}: type {r.get('type')!r} not in {sorted(EDGE_TYPES)}")
+        relation = r.get("type")
+        head = r.get("arrow_head")
+        required_head = {"inhibition": "bar", "activation": "vee", "causal": "vee",
+                         "conversion": "vee", "flow": "vee"}.get(relation)
+        if relation == "containment":
+            err(f"{tag}: containment is represented by a groups container, not a connector")
+        elif required_head and head is not None and head != required_head:
+            err(f"{tag}: {relation} requires arrow_head={required_head!r}, got {head!r}")
+        elif relation in {"binding"} and head not in (None, "none", "double"):
+            err(f"{tag}: binding must be undirected (arrow_head none or double)")
         if not r.get("source"):
             warn(f"{tag}: no source provenance")
 
@@ -145,10 +168,17 @@ def validate(spec: Spec) -> list[tuple[str, str]]:
         tag = f"group[{i}] {g.get('id') or ''}"
         if not g.get("id"):
             err(f"{tag}: group needs an id")
-        for key in ("x", "y", "width", "height"):
+        for key in ("x", "y"):
+            _num(g.get(key), f"{tag}.{key}", None)
+            if g.get(key) is None:
+                err(f"{tag}: {key} is required")
+        for key in ("width", "height"):
             v = _num(g.get(key), f"{tag}.{key}", None)
             if v is None or v <= 0:
                 err(f"{tag}: {key} must be a positive number")
+        if all(isinstance(g.get(k), (int, float)) and math.isfinite(g[k]) for k in ("x", "y", "width", "height")):
+            if g["x"] < 0 or g["y"] < 0 or g["x"] + g["width"] > spec.width or g["y"] + g["height"] > spec.height:
+                warn(f"{tag}: group extends beyond the canvas and may be clipped")
 
     # Detect overlapping entity bounding boxes (occlusion risk).
     ents = [e for e in spec.entities
@@ -163,14 +193,32 @@ def validate(spec: Spec) -> list[tuple[str, str]]:
             if abs(ax - bx) < (aw + bw) / 2 and abs(ay - by) < (ah + bh) / 2:
                 warn(f"overlap: entity {a.get('id')!r} and {b.get('id')!r} bounding boxes intersect")
 
-    # Legend/category consistency heuristics.
-    used_node_fills = {_hex(e.get("fill"), "fill", None) for e in spec.entities
-                       if e.get("fill")}
-    legend_node_fills = {_hex(g.get("color"), "color", None) for g in spec.legend
-                         if g.get("kind") == "node"}
-    if legend_node_fills and used_node_fills != legend_node_fills:
-        warn("legend node colours do not exactly match entity fill colours "
-             f"(used={sorted(used_node_fills)} legend={sorted(legend_node_fills)})")
+    # Legend/category consistency heuristics compare symbols, not just labels.
+    used_nodes = {(_hex(e.get("fill"), "fill", "#ffffff"), e.get("shape", "rounded_rect"))
+                  for e in spec.entities}
+    legend_nodes = {(_hex(item.get("color"), "color", "#333333"), item.get("shape", "rect"))
+                    for item in spec.legend if item.get("kind") == "node"}
+    if legend_nodes and used_nodes != legend_nodes:
+        warn(f"legend node symbols do not exactly match entity fill/shape pairs "
+             f"(used={sorted(used_nodes)} legend={sorted(legend_nodes)})")
+    elif len(used_nodes) > 1 and not legend_nodes:
+        warn("entities use multiple visual categories but the figure has no node legend")
+
+    def edge_head(edge):
+        return edge.get("arrow_head") or {
+            "activation": "vee", "causal": "vee", "conversion": "vee", "flow": "vee",
+            "inhibition": "bar", "binding": "none", "containment": "none", "generic": "none",
+        }.get(edge.get("type"), "vee")
+
+    used_edges = {(_hex(edge.get("color"), "color", "#333333"), edge_head(edge))
+                  for edge in spec.relationships}
+    legend_edges = {(_hex(item.get("color"), "color", "#333333"), item.get("arrow_head", "vee"))
+                    for item in spec.legend if item.get("kind") == "edge"}
+    if legend_edges and used_edges != legend_edges:
+        warn(f"legend edge symbols do not exactly match relationship color/arrow pairs "
+             f"(used={sorted(used_edges)} legend={sorted(legend_edges)})")
+    elif len(used_edges) > 1 and not legend_edges:
+        warn("relationships use multiple visual semantics but the figure has no edge legend")
 
     return out
 
@@ -455,8 +503,7 @@ def render_matplotlib(spec: Spec, out_dir: str, dpi: int) -> list[str]:
         import matplotlib.pyplot as plt
         from matplotlib import patches
     except Exception as exc:  # noqa: BLE001
-        print(f"render_diagram: matplotlib unavailable ({exc}); skipping PNG/PDF", file=sys.stderr)
-        return []
+        raise RuntimeError(f"matplotlib unavailable; PNG/PDF were not produced: {exc}") from exc
 
     W, H = spec.width, spec.height
     fig = plt.figure(figsize=(W / MM_PER_INCH, H / MM_PER_INCH), dpi=dpi)
@@ -604,6 +651,8 @@ def main() -> int:
     ap.add_argument("--out", default=".", help="output directory")
     ap.add_argument("--dpi", type=int, default=300)
     ap.add_argument("--check", action="store_true", help="validate only, do not render")
+    ap.add_argument("--svg-only", action="store_true",
+                    help="explicitly write only SVG; do not claim PNG/PDF success")
     args = ap.parse_args()
 
     with open(args.spec, "r", encoding="utf-8") as fh:
@@ -632,14 +681,31 @@ def main() -> int:
 
     rendered = []
     render_error = None
-    try:
-        rendered = render_matplotlib(spec, args.out, args.dpi)
-    except Exception as exc:  # noqa: BLE001 — keep the SVG deliverable and report honestly
-        render_error = f"{type(exc).__name__}: {exc}"
-        print(f"render_diagram: PNG/PDF rendering failed ({render_error}); SVG still written", file=sys.stderr)
+    png_path = os.path.join(args.out, "diagram.png")
+    pdf_path = os.path.join(args.out, "diagram.pdf")
+    if args.svg_only:
+        render_error = "not requested (--svg-only)"
+    else:
+        # Stale files from an earlier run must not masquerade as current exports.
+        for path in (png_path, pdf_path):
+            if os.path.exists(path):
+                os.remove(path)
+        try:
+            rendered = render_matplotlib(spec, args.out, args.dpi)
+            missing = [path for path in (png_path, pdf_path) if not os.path.isfile(path)]
+            if missing:
+                raise RuntimeError(f"renderer returned without required outputs: {missing}")
+        except Exception as exc:  # noqa: BLE001 — keep the SVG deliverable and report honestly
+            render_error = f"{type(exc).__name__}: {exc}"
+            for path in (png_path, pdf_path):
+                if os.path.exists(path):
+                    os.remove(path)
+            print(f"render_diagram: PNG/PDF rendering failed ({render_error}); SVG still written", file=sys.stderr)
     report = {
         "schema": spec.schema,
         "title": spec.title,
+        "status": "success" if render_error is None else ("svg_only" if args.svg_only else "partial"),
+        "ok": render_error is None or args.svg_only,
         "size_mm": {"width": spec.width, "height": spec.height},
         "warnings": warnings,
         "png_pdf_error": render_error,
@@ -650,11 +716,20 @@ def main() -> int:
         },
         "entity_count": len(spec.entities),
         "relationship_count": len(spec.relationships),
+        "runtime": {"python": sys.version.split()[0],
+                    "matplotlib": _installed_version("matplotlib")},
     }
     with open(os.path.join(args.out, "render_report.json"), "w", encoding="utf-8") as fh:
         fh.write(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    return 0
+    return 1 if render_error is not None and not args.svg_only else 0
+
+
+def _installed_version(package: str) -> str | None:
+    try:
+        return importlib.metadata.version(package)
+    except importlib.metadata.PackageNotFoundError:
+        return None
 
 
 if __name__ == "__main__":

@@ -21,7 +21,10 @@
   ],
   "legend": [
     {"kind": "edge", "label": "activation", "color": "#0072B2", "arrow_head": "vee"},
-    {"kind": "edge", "label": "inhibition", "color": "#D55E00", "arrow_head": "bar"}
+    {"kind": "edge", "label": "inhibition", "color": "#D55E00", "arrow_head": "bar"},
+    {"kind": "node", "label": "Category A", "color": "#e8f0fe", "shape": "rounded_rect"},
+    {"kind": "node", "label": "Category B", "color": "#e6f4ea", "shape": "rounded_rect"},
+    {"kind": "node", "label": "Category C", "color": "#fff0cf", "shape": "rounded_rect"}
   ],
   "notes": {"legend": {"x": 100, "y": 60}}
 }

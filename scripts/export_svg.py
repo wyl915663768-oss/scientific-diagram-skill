@@ -74,11 +74,31 @@ def backend_version(name: str, module=None) -> str:
         return str(module.__version__)
     executable = "rsvg-convert" if name == "rsvg-convert" else "inkscape"
     result = subprocess.run([executable, "--version"], text=True, capture_output=True)
-    return (result.stdout or result.stderr).strip().splitlines()[0]
+    lines = (result.stdout or result.stderr).strip().splitlines()
+    return lines[0] if result.returncode == 0 and lines else "version unavailable"
 
 
 def convert(backend: str, module, source: Path, target: Path, fmt: str,
-            width_px: int, height_px: int, dpi: int) -> None:
+            width_px: int, height_px: int, dpi: int) -> str:
+    if fmt == "eps":
+        inkscape = shutil.which("inkscape")
+        if not inkscape:
+            raise RuntimeError("EPS export requires the Inkscape CLI; no EPS file was produced")
+        run([inkscape, str(source), "--export-type=eps", f"--export-filename={target}"])
+        return "inkscape"
+    if fmt == "tiff":
+        try:
+            from PIL import Image
+        except ImportError as exc:
+            raise RuntimeError("TIFF export requires Pillow; install Pillow and a PNG renderer") from exc
+        intermediate = target.with_suffix(".render.png")
+        try:
+            convert(backend, module, source, intermediate, "png", width_px, height_px, dpi)
+            with Image.open(intermediate) as image:
+                image.save(target, format="TIFF", dpi=(dpi, dpi))
+        finally:
+            intermediate.unlink(missing_ok=True)
+        return f"{backend}+Pillow"
     if backend == "cairosvg":
         function = module.svg2png if fmt == "png" else module.svg2pdf
         kwargs = {"url": str(source), "write_to": str(target)}
@@ -95,6 +115,7 @@ def convert(backend: str, module, source: Path, target: Path, fmt: str,
         if fmt == "png":
             command.append(f"--export-dpi={dpi}")
         run(command)
+    return backend
 
 
 def select_backend():
@@ -113,12 +134,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path, help="Output basename without extension")
-    parser.add_argument("--formats", nargs="+", choices=("png", "pdf"), default=["png", "pdf"])
+    parser.add_argument("--formats", nargs="+", choices=("png", "pdf", "eps", "tiff"), default=["png", "pdf"])
     parser.add_argument("--dpi", type=int, default=300)
     args = parser.parse_args()
     source = args.input.resolve()
     if not source.is_file():
         raise ValueError(f"Input SVG not found: {source}")
+    root = ET.parse(source).getroot()
+    if root.tag.rsplit("}", 1)[-1] != "svg":
+        raise ValueError("Input document root is not SVG")
     if args.dpi < 72:
         raise ValueError("dpi below 72 is refused; use at least 300 for publication previews")
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -130,8 +154,10 @@ def main() -> int:
         "schema": "svg-export/v1", "input": str(source), "backend": backend,
         "backend_version": backend_version(backend, module) if backend else None,
         "requested_dpi": args.dpi, "physical_size_declared": physical,
-        "size_inches": [width_in, height_in], "outputs": {}, "warnings": [],
+        "size_inches": [width_in, height_in], "outputs": {}, "output_backends": {}, "warnings": [],
     }
+    if not physical:
+        report["warnings"].append("SVG has no explicit physical dimensions; output size was inferred from viewBox at 96 CSS dpi")
     if not backend:
         report["error"] = "No SVG renderer found: install CairoSVG, rsvg-convert, or Inkscape, or use the platform renderer"
         report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -142,7 +168,10 @@ def main() -> int:
     for fmt in args.formats:
         target = args.out.with_suffix(f".{fmt}")
         try:
-            convert(backend, module, source, target, fmt, width_px, height_px, args.dpi)
+            # Never let a previous successful export masquerade as the result of
+            # a conversion that fails during this run.
+            target.unlink(missing_ok=True)
+            used_backend = convert(backend, module, source, target, fmt, width_px, height_px, args.dpi)
             record = {"path": str(target.resolve()), "bytes": target.stat().st_size,
                       "sha256": sha256(target)}
             if fmt == "png":
@@ -150,8 +179,18 @@ def main() -> int:
                 record["pixels"] = actual
                 if actual != [width_px, height_px]:
                     report["warnings"].append(f"Backend produced {actual}, requested {[width_px, height_px]}")
+            elif fmt == "tiff":
+                try:
+                    from PIL import Image
+                    with Image.open(target) as image:
+                        record["pixels"] = list(image.size)
+                        record["dpi_metadata"] = image.info.get("dpi")
+                except Exception as exc:  # noqa: BLE001
+                    failures.append(f"tiff inspect: {type(exc).__name__}: {exc}")
             report["outputs"][fmt] = record
+            report["output_backends"][fmt] = used_backend
         except Exception as exc:  # noqa: BLE001 — record which export failed
+            target.unlink(missing_ok=True)
             failures.append(f"{fmt}: {type(exc).__name__}: {exc}")
     if failures:
         report["errors"] = failures
