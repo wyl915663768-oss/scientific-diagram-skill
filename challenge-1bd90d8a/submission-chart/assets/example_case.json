@@ -1,0 +1,17 @@
+{
+  "case_id": "SYNTHETIC-CHART-001",
+  "output_contract": {
+    "fields": [
+      "case_id",
+      "status",
+      "summary",
+      "artifacts",
+      "sources",
+      "evidence",
+      "data_mappings",
+      "change_records",
+      "checks",
+      "uncertainty"
+    ]
+  }
+}

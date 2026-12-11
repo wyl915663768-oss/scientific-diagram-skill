@@ -1,0 +1,7 @@
+time,response,sd,series
+0,1.2,0.10,Control
+30,2.4,0.20,Control
+60,3.1,0.15,Control
+0,1.0,0.10,Treated
+30,1.8,0.12,Treated
+60,2.2,0.14,Treated

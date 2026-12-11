@@ -1,0 +1,34 @@
+{
+  "data": "example_data.csv",
+  "chart_type": "bar",
+  "x": "time",
+  "y": "response",
+  "y_error": "sd",
+  "error_label": "SD (synthetic)",
+  "category": "series",
+  "x_type": "category",
+  "x_scale": "linear",
+  "y_scale": "linear",
+  "x_label": "Time (min)",
+  "y_label": "Response (a.u.)",
+  "x_unit": "min",
+  "y_unit": "a.u.",
+  "title": "SYNTHETIC source-value chart",
+  "categories": [
+    {"value": "Control", "label": "Synthetic control", "color": "#4477AA", "marker": "o"},
+    {"value": "Treated", "label": "Synthetic treated", "color": "#CC6677", "marker": "s"}
+  ],
+  "source_ids": ["SYNTHETIC"],
+  "data_locator": "example_data.csv rows 2-7",
+  "figure": {"width": 7.2, "height": 4.4, "dpi": 300},
+  "font_family": "Arial",
+  "style": {
+    "axis_label_size": 10,
+    "tick_label_size": 9,
+    "title_size": 11,
+    "legend_size": 9,
+    "line_width": 1.8,
+    "marker_size": 5,
+    "error_cap_size": 3
+  }
+}

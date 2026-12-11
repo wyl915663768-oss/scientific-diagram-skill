@@ -1,0 +1,12 @@
+{
+  "operations": [
+    {
+      "op": "set_attribute",
+      "id": "glyph-0-0",
+      "name": "fill",
+      "value": "#2255AA",
+      "reason": "Demonstrate a source-preserving style edit on the synthetic chart",
+      "source_ids": ["SYNTHETIC"]
+    }
+  ]
+}
