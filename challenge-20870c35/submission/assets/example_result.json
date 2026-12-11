@@ -1,0 +1,27 @@
+{
+  "example_only": true,
+  "illustrative_not_executed": true,
+  "not_an_official_case_or_score": true,
+  "case_id": "synthetic-interface-example",
+  "status": "partial",
+  "summary": "Synthetic output-shape illustration only; no PPTX, PDF, scientific result, render, or completed review is claimed.",
+  "editable_deck": "/app/output/presentation.pptx",
+  "evidence_map": {
+    "path": "/app/output/evidence-map.json",
+    "status": "illustrative_not_executed"
+  },
+  "render_record": {
+    "path": "/app/output/rendered/render-report.json",
+    "status": "pending",
+    "checked": false
+  },
+  "artifacts": {
+    "qa_brief": "/app/output/qa-brief.json",
+    "scientific_review": "/app/output/scientific-review.json",
+    "visual_review": "/app/output/visual-review.json"
+  },
+  "uncertainty": [
+    "All referenced inputs are placeholders requiring replacement with actual case materials.",
+    "Synthetic interface examples do not demonstrate scientific quality or benchmark improvement."
+  ]
+}

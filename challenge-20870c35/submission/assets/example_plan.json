@@ -1,0 +1,254 @@
+{
+  "schema_version": "1.1",
+  "case_id": "synthetic-interface-example",
+  "example_only": true,
+  "not_an_official_case": true,
+  "mode": "create",
+  "template": "template.pptx",
+  "sources": [
+    {
+      "id": "paper",
+      "path": "paper.pdf"
+    }
+  ],
+  "presentation": {
+    "goal": "Demonstrate a review-oriented interface without asserting a scientific result.",
+    "success_criterion": "A reviewer can trace each synthetic page and Q&A answer to its explicitly marked placeholder locator.",
+    "audience": "synthetic review panel",
+    "audience_prior_knowledge": "Interface testers; no domain expertise is assumed or needed.",
+    "audience_priorities": ["traceability", "timing"],
+    "duration_minutes": 4,
+    "duration_includes_qa": true,
+    "reserved_qa_minutes": 1,
+    "main_slide_count": 3,
+    "total_slide_count": 4,
+    "language": "en",
+    "narrative_rationale": "Question, design, result, then an appendix demonstrate the interface only."
+  },
+  "research_thread": {
+    "question": "Synthetic question placeholder requiring replacement with actual source content.",
+    "methods": "Synthetic design placeholder requiring replacement with actual source content.",
+    "principal_results": ["Synthetic result placeholder; no scientific finding is asserted."],
+    "limitations": ["All scientific fields and locators are placeholders in this interface example."],
+    "conflicting_findings": [],
+    "selection_rationale": "Three main pages and one appendix exercise timing, evidence, notes, and Q&A contracts.",
+    "exclusions": [
+      {
+        "topic": "Synthetic secondary analysis",
+        "reason": "Excluded to demonstrate reviewable selection metadata.",
+        "source_id": "paper",
+        "locator": "synthetic example, Supplement placeholder"
+      }
+    ]
+  },
+  "audit": {
+    "min_font_pt": 14
+  },
+  "slides": [
+    {
+      "id": "s01",
+      "role": "main",
+      "layout": "Title Slide",
+      "title": "Synthetic study question",
+      "purpose": "Introduce the interface-only research question.",
+      "claim": "This synthetic example demonstrates page-level provenance without a scientific claim.",
+      "claim_type": "context",
+      "evidence_strength": "contextual",
+      "strength_basis": "The cited locator is explicitly a synthetic placeholder.",
+      "audience_relevance": "Establishes that no domain result is being asserted.",
+      "speaker_notes": "State that all values are placeholders and explain that the example tests the interface rather than scientific correctness.",
+      "transition": "Next, show how a method page carries evidence and time metadata.",
+      "time_seconds": 30,
+      "uncertainty": "Every referenced scientific input is a placeholder.",
+      "evidence": [
+        {
+          "source_id": "paper",
+          "locator": "synthetic example, Abstract placeholder",
+          "supports": "Interface demonstration only; replace with an actual source locator."
+        }
+      ],
+      "blocks": [
+        {
+          "placeholder": "subtitle",
+          "paragraphs": [
+            {
+              "text": "Replace this synthetic text with actual study context"
+            }
+          ]
+        }
+      ],
+      "textboxes": [],
+      "images": []
+    },
+    {
+      "id": "s02",
+      "role": "main",
+      "layout": "Title and Content",
+      "title": "Synthetic design and control",
+      "purpose": "Show how design and control statements remain traceable.",
+      "claim": "The synthetic design placeholder is linked to a methods locator and a spoken qualification.",
+      "claim_type": "context",
+      "evidence_strength": "contextual",
+      "strength_basis": "Only the metadata interface is demonstrated.",
+      "audience_relevance": "Demonstrates the method-question evidence path.",
+      "speaker_notes": "Explain which actual design detail and control should replace the placeholders; do not imply that a real experiment occurred.",
+      "transition": "The next page demonstrates a result claim and figure binding.",
+      "time_seconds": 90,
+      "uncertainty": "No real method or control is supplied.",
+      "evidence": [
+        {
+          "source_id": "paper",
+          "locator": "synthetic example, Methods placeholder",
+          "supports": "Demonstrates the method and control mapping interface only."
+        }
+      ],
+      "blocks": [
+        {
+          "placeholder": "body",
+          "paragraphs": [
+            {
+              "text": "Replace with actual design, controls, and scope.",
+              "font_size": 20
+            }
+          ]
+        }
+      ],
+      "textboxes": [],
+      "images": []
+    },
+    {
+      "id": "s03",
+      "role": "main",
+      "layout": "Title Only",
+      "title": "Synthetic result and evidence boundary",
+      "purpose": "Demonstrate a result-claim-to-image mapping and its limitation.",
+      "claim": "The synthetic result statement is explicitly bound to a placeholder figure and locator.",
+      "claim_type": "reported_finding",
+      "evidence_strength": "direct",
+      "strength_basis": "Direct refers only to the placeholder mapping; no scientific evidence is claimed.",
+      "audience_relevance": "Shows how reviewers can inspect evidence strength and visual provenance.",
+      "speaker_notes": "Describe how the actual comparison, conditions, and limitation should be stated after replacing the synthetic content.",
+      "transition": "Close the synthetic talk and use the appendix only for a permitted follow-up.",
+      "time_seconds": 60,
+      "uncertainty": "No numeric result or scientific figure is supplied.",
+      "evidence": [
+        {
+          "source_id": "paper",
+          "locator": "synthetic example, Fig. 1 placeholder",
+          "supports": "Demonstrates figure/evidence binding only."
+        }
+      ],
+      "blocks": [],
+      "textboxes": [
+        {
+          "id": "figure-caption",
+          "x": 4.5,
+          "y": 6.6,
+          "w": 7.8,
+          "h": 0.45,
+          "text": "Synthetic figure placeholder; not a scientific result",
+          "font_size": 14,
+          "font_family": "Arial",
+          "color": "#444444"
+        }
+      ],
+      "images": [
+        {
+          "id": "example-figure",
+          "path": "figures/example-fig1.png",
+          "x": 4.5,
+          "y": 1.5,
+          "w": 7.8,
+          "h": 4.9,
+          "fit": "contain",
+          "alt_text": "Synthetic image placeholder for interface demonstration",
+          "caption": "Synthetic Fig. 1 placeholder",
+          "evidence_indices": [0]
+        }
+      ]
+    },
+    {
+      "id": "b01",
+      "role": "backup",
+      "layout": "Title and Content",
+      "title": "Synthetic limitation appendix",
+      "purpose": "Answer a permitted follow-up without adding main-talk time.",
+      "claim": "The appendix demonstrates a zero-time backup page and Q&A back-reference.",
+      "claim_type": "limitation",
+      "evidence_strength": "contextual",
+      "strength_basis": "The page is an interface placeholder, not a study limitation.",
+      "audience_relevance": "Demonstrates consistent wording during Q&A.",
+      "speaker_notes": "Use only when the synthetic appendix question is asked; state that the actual source boundary must replace this placeholder.",
+      "transition": "Return to the main conclusion after the follow-up.",
+      "time_seconds": 0,
+      "uncertainty": "Appendix use is permitted only in this synthetic interface example.",
+      "evidence": [
+        {
+          "source_id": "paper",
+          "locator": "synthetic example, Limitations placeholder",
+          "supports": "Demonstrates backup-page provenance only."
+        }
+      ],
+      "blocks": [
+        {
+          "placeholder": "body",
+          "paragraphs": [
+            {
+              "text": "Replace with an actual source-supported limitation.",
+              "font_size": 20
+            }
+          ]
+        }
+      ],
+      "textboxes": [],
+      "images": []
+    }
+  ],
+  "qa_plan": [
+    {
+      "id": "q01",
+      "concern": "method",
+      "question": "Which actual design detail should replace the synthetic method placeholder?",
+      "answer_points": [
+        {
+          "text": "Use only the actual design statement at the cited methods locator.",
+          "source_id": "paper",
+          "locator": "synthetic example, Methods placeholder"
+        }
+      ],
+      "linked_slide_ids": ["s02"],
+      "backup_slide_ids": [],
+      "boundary": "No real design is supplied in this example."
+    },
+    {
+      "id": "q02",
+      "concern": "data",
+      "question": "What does the synthetic figure establish?",
+      "answer_points": [
+        {
+          "text": "It establishes only that an image can be bound to an evidence index.",
+          "source_id": "paper",
+          "locator": "synthetic example, Fig. 1 placeholder"
+        }
+      ],
+      "linked_slide_ids": ["s03"],
+      "backup_slide_ids": [],
+      "boundary": "It provides no scientific data or numerical result."
+    },
+    {
+      "id": "q03",
+      "concern": "limitation",
+      "question": "What is the principal limitation of this example?",
+      "answer_points": [
+        {
+          "text": "All source locators and scientific statements are synthetic placeholders.",
+          "source_id": "paper",
+          "locator": "synthetic example, Limitations placeholder"
+        }
+      ],
+      "linked_slide_ids": ["s03"],
+      "backup_slide_ids": ["b01"],
+      "boundary": "The example cannot support a domain conclusion."
+    }
+  ]
+}

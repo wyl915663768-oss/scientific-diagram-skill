@@ -1,0 +1,58 @@
+{
+  "schema_version": "1.0",
+  "case_id": "synthetic-interface-example",
+  "example_only": true,
+  "illustrative_not_executed": true,
+  "deck_sha256": "replace-with-actual-built-deck-sha256",
+  "status": "partial",
+  "slides": [
+    {
+      "id": "s01",
+      "status": "partial",
+      "claim_supported": false,
+      "locators_checked": false,
+      "figures_tables_checked": false,
+      "notes_aligned": false,
+      "strength_appropriate": false,
+      "issues": ["Synthetic placeholder; no review performed."],
+      "uncertainty": ["Replace every value after actual source comparison."]
+    },
+    {
+      "id": "s02",
+      "status": "partial",
+      "claim_supported": false,
+      "locators_checked": false,
+      "figures_tables_checked": false,
+      "notes_aligned": false,
+      "strength_appropriate": false,
+      "issues": ["Synthetic placeholder; no review performed."],
+      "uncertainty": []
+    },
+    {
+      "id": "s03",
+      "status": "partial",
+      "claim_supported": false,
+      "locators_checked": false,
+      "figures_tables_checked": false,
+      "notes_aligned": false,
+      "strength_appropriate": false,
+      "issues": ["Synthetic placeholder; no review performed."],
+      "uncertainty": []
+    },
+    {
+      "id": "b01",
+      "status": "partial",
+      "claim_supported": false,
+      "locators_checked": false,
+      "figures_tables_checked": false,
+      "notes_aligned": false,
+      "strength_appropriate": false,
+      "issues": ["Synthetic placeholder; no review performed."],
+      "uncertainty": []
+    }
+  ],
+  "qa_checked": false,
+  "selection_and_exclusions_checked": false,
+  "issues": ["This is an unexecuted schema illustration, not a scientific review."],
+  "uncertainty": ["No official case, result, or score is represented."]
+}

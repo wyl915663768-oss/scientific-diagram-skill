@@ -1,0 +1,58 @@
+{
+  "schema_version": "1.0",
+  "case_id": "synthetic-interface-example",
+  "example_only": true,
+  "illustrative_not_executed": true,
+  "deck_sha256": "replace-with-actual-built-deck-sha256",
+  "render_pdf_sha256": "replace-with-actual-rendered-pdf-sha256",
+  "status": "partial",
+  "slides": [
+    {
+      "id": "s01",
+      "status": "partial",
+      "rendered_png": "/app/output/rendered/slides/slide-001.png",
+      "legible": false,
+      "no_clipping_or_overflow": false,
+      "template_conformance": false,
+      "figure_labels_intact": false,
+      "issues": ["Synthetic placeholder; no rendering or review performed."],
+      "uncertainty": []
+    },
+    {
+      "id": "s02",
+      "status": "partial",
+      "rendered_png": "/app/output/rendered/slides/slide-002.png",
+      "legible": false,
+      "no_clipping_or_overflow": false,
+      "template_conformance": false,
+      "figure_labels_intact": false,
+      "issues": ["Synthetic placeholder; no rendering or review performed."],
+      "uncertainty": []
+    },
+    {
+      "id": "s03",
+      "status": "partial",
+      "rendered_png": "/app/output/rendered/slides/slide-003.png",
+      "legible": false,
+      "no_clipping_or_overflow": false,
+      "template_conformance": false,
+      "figure_labels_intact": false,
+      "issues": ["Synthetic placeholder; no rendering or review performed."],
+      "uncertainty": []
+    },
+    {
+      "id": "b01",
+      "status": "partial",
+      "rendered_png": "/app/output/rendered/slides/slide-004.png",
+      "legible": false,
+      "no_clipping_or_overflow": false,
+      "template_conformance": false,
+      "figure_labels_intact": false,
+      "issues": ["Synthetic placeholder; no rendering or review performed."],
+      "uncertainty": []
+    }
+  ],
+  "full_sequence_and_timing_checked": false,
+  "issues": ["This is an unexecuted schema illustration, not a visual review."],
+  "uncertainty": ["No PPTX, PDF, PNG, official case, or score is claimed to exist."]
+}
