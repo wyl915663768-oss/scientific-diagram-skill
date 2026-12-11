@@ -1,0 +1,9 @@
+{
+  "edits": [
+    {"id": "entity-b", "action": "set_text", "value": "Edited B",
+     "source": "synthetic interface example", "reason": "Demonstrate editable text"},
+    {"id": "edge-bc", "action": "set_relation", "relation": "activation",
+     "direction": "forward", "source": "synthetic interface example",
+     "reason": "Demonstrate an auditable relationship edit"}
+  ]
+}

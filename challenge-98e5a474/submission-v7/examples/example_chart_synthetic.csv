@@ -1,0 +1,7 @@
+time_h,condition,signal_au
+0,control,1.0
+1,control,1.4
+2,control,1.8
+0,treated,1.0
+1,treated,2.1
+2,treated,3.2
