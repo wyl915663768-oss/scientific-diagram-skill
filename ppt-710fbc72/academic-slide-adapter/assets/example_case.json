@@ -1,0 +1,27 @@
+{
+  "case_id": "synthetic-interface-example",
+  "example_only": true,
+  "not_an_official_case": true,
+  "output_contract": {
+    "type": "object",
+    "required": [
+      "editable_deck",
+      "evidence_map",
+      "render_record"
+    ],
+    "properties": {
+      "editable_deck": {
+        "type": "string",
+        "description": "Path to the editable PPTX produced at runtime"
+      },
+      "evidence_map": {
+        "type": "object",
+        "description": "Page-level source mapping produced at runtime"
+      },
+      "render_record": {
+        "type": "object",
+        "description": "Actual rendering report produced at runtime"
+      }
+    }
+  }
+}
