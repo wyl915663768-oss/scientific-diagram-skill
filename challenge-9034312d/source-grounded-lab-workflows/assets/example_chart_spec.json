@@ -1,0 +1,19 @@
+{
+  "data": "example_data.csv",
+  "chart_type": "bar",
+  "x": "condition",
+  "y": "response",
+  "x_type": "category",
+  "category": "group",
+  "x_label": "Synthetic condition",
+  "y_label": "Synthetic response (arbitrary unit)",
+  "title": "SYNTHETIC chart interface example",
+  "categories": [
+    {"value": "control", "label": "Synthetic control", "color": "#4477AA", "marker": "o"},
+    {"value": "treated", "label": "Synthetic treated", "color": "#CC6677", "marker": "s"}
+  ],
+  "source_ids": ["SYNTHETIC_CHART"],
+  "data_locator": "example_data.csv, all four synthetic rows",
+  "figure": {"width": 6.4, "height": 4.2, "dpi": 300},
+  "font_family": "Arial"
+}

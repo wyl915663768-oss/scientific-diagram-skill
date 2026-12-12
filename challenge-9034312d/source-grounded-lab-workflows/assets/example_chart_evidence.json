@@ -1,0 +1,27 @@
+{
+  "schema_version": "1.1",
+  "sources": [
+    {
+      "source_id": "SYNTHETIC_CHART",
+      "path": "example_data.csv",
+      "version": "1.0",
+      "sha256": "d85bb13e9eb88d58064ee7949a35ba4c644a743c214c88217afa7b0d7abd1dc3",
+      "locators": ["all four synthetic data rows"]
+    }
+  ],
+  "entities": [],
+  "interfaces": [],
+  "relations": [],
+  "data_mappings": [
+    {
+      "element_id": "synthetic-chart-series",
+      "source_ids": ["SYNTHETIC_CHART"],
+      "locator": "example_data.csv, all four rows",
+      "fields": {"x": "condition", "y": "response", "category": "group"},
+      "unit": "arbitrary unit",
+      "transform": "none"
+    }
+  ],
+  "constraints": {"formats": ["svg"], "other": ["SYNTHETIC interface example only"]},
+  "issues": []
+}

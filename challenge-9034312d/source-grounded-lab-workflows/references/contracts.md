@@ -1,0 +1,135 @@
+# Runtime contract, result fields, and failure handling
+
+## Official paths and limits
+
+The evaluator installs this Skill at `/skills/weekly-skill`, supplies `/input/case.json`, `/input/task.md`, and actual source materials, and expects final artifacts under `/app/output`. Use `/app/work` for intermediate evidence, specifications, original-preview renders, and rejected candidates. Keep `/input` unchanged.
+
+Do not package official answers, hidden tests, whiteboards, or generated formal-case outputs. Skill resources must be UTF-8 text without symlinks: at most 50 files, 500 KB per file, and 2 MB total. Runtime SVG/PNG/PDF and other binary artifacts are retained independently under the output directory.
+
+The runtime budget is 64 model requests, 900 seconds, and 16384 tokens per response including reasoning. Create `result.json` and a valid editable source early. Save a usable partial result before attempting optional refinements. Platform-recorded model, runtime, source versions, traces, and scores must not be invented.
+
+## Capability discovery
+
+Use actual installed capabilities; do not install dependencies during normal case execution.
+
+```bash
+python3 --version
+command -v inkscape || true
+command -v rsvg-convert || true
+command -v pdftotext || true
+command -v pdftoppm || true
+command -v pdfinfo || true
+command -v pdffonts || true
+command -v fc-list || true
+python3 -c 'import importlib.util; print({m: importlib.util.find_spec(m) is not None for m in ["cairosvg", "matplotlib", "numpy", "PIL"]})'
+```
+
+Core evidence, SVG construction/editing, and audits use Python's standard library. PNG/PDF export requires an actually working CairoSVG, Inkscape, or `rsvg-convert`. Chart generation requires existing Matplotlib and NumPy. Record observed versions and command outcomes in manifests.
+
+For fonts, inspect the installed requested family. If absent, choose a readable installed fallback and record requested and actual families. `pdffonts` can inspect the produced PDF; if it is unavailable, embedding is `not_checked`, not passed. Chinese text requires an actual glyph/readability inspection, not only a font-family declaration.
+
+## Initialize and update `result.json`
+
+The initializer recognizes JSON Schema `properties`/`required`, a `fields` list or mapping, a list of names/objects with `name`, and a plain field mapping. Inspect unrecognized contracts manually. Required nested objects are initialized recursively and arrays begin as empty arrays; remaining placeholder nulls are not evidence of completion. Existing results are never overwritten by initialization. The delivery audit recursively checks contract `type`, `required`, `properties`, array `items`, and `enum`; in-progress/partial placeholders remain distinguishable from a complete typed result.
+
+Merge the original contract with this common shape rather than replacing it:
+
+```json
+{
+  "case_id": "exact input case ID",
+  "status": "in_progress | complete | partial | blocked | failed",
+  "summary": "what actually exists and what was checked",
+  "artifacts": {
+    "editable_source": "figure.svg",
+    "preview_png": "figure.png",
+    "preview_pdf": "figure.pdf",
+    "specification": "figure.spec.json",
+    "evidence_ledger": "evidence.json",
+    "manifests": ["route-manifest.json", "export-report.json"],
+    "audits": ["evidence-audit.json", "route-audit.json", "delivery-audit.json"]
+  },
+  "sources": [
+    {
+      "source_id": "S1",
+      "path": "/input/paper.pdf",
+      "version": null,
+      "sha256": "actual hash",
+      "locator": "p. 4, Fig. 3 and caption",
+      "used_for": ["E1", "R1"]
+    }
+  ],
+  "evidence": [
+    {
+      "element_id": "R1",
+      "source_ids": ["S1"],
+      "locator": "caption sentence 2",
+      "verification": "endpoints, direction, and marker compared with source and final render",
+      "status": "verified"
+    }
+  ],
+  "data_mappings": [],
+  "change_records": [
+    {
+      "element_ids": ["node-pump-label"],
+      "before": "original text or source hash",
+      "after": "corrected text or output hash",
+      "reason": "source terminology",
+      "source_ids": ["S1"],
+      "human_confirmation": "not_requested"
+    }
+  ],
+  "checks": {
+    "scientific": {"status": "passed", "method": "element-level source comparison"},
+    "visual": {"status": "passed", "preview": "figure.png", "pdf_preview": "pdf-check.png"},
+    "evidence": {"status": "passed", "report": "evidence-audit.json"},
+    "topology": {"status": "passed", "report": "route-audit.json"},
+    "structural": {"status": "passed", "report": "delivery-audit.json"},
+    "export": {"status": "passed", "report": "export-report.json"},
+    "font": {"status": "not_checked", "detail": "pdffonts unavailable"},
+    "color_space": {"status": "not_checked"}
+  },
+  "uncertainty": []
+}
+```
+
+When `own16rubric` is supplied, preserve it exactly in the result and never use it to fabricate a score. Preserve required nesting, status vocabulary, and field types from the case contract even when they differ from the common example.
+
+Use null only when the contract permits and the field genuinely does not apply. Keep failed checks and the outcome of later retries; do not erase a useful failure record. Artifact records may be paths or objects with `path` and `sha256`. Hashes must refer to the final file, not an earlier candidate.
+
+## Uncertainty objects
+
+Each limitation must be machine-readable and actionable:
+
+```json
+{
+  "kind": "missing_material | ambiguous_source | capability_failure | visual_check | scientific_conflict | other",
+  "element_ids": ["R2"],
+  "detail": "what is missing, ambiguous, or failed",
+  "impact": "which required output or claim is limited",
+  "resolution": "source, decision, tool, or confirmation needed"
+}
+```
+
+- **Missing material:** identify the file/page/column and affected elements. Do not substitute domain memory.
+- **Ambiguous source:** locate competing interpretations and explain the partial treatment. Request confirmation when scientific meaning changes.
+- **Scientific conflict:** retain both positions; do not average or silently prioritize them.
+- **Capability failure:** include the failed operation and actual error; retain unrelated usable artifacts.
+- **Visual check unavailable:** distinguish structural success from uninspected readability, glyph coverage, and overlap.
+
+## Completion gate
+
+`complete` requires all of the following:
+
+1. exact case ID and every original output-contract field;
+2. genuine editable source in the claimed format;
+3. every requested export, read back successfully;
+4. all required entities, interfaces, relations, steps, values, units, groups, legends, and labels checked against evidence;
+5. a visual check of the latest rendered output unless explicitly excused;
+6. source, change, mapping, and check records matching final artifact hashes;
+7. no unresolved material limitation.
+
+Otherwise use `partial`, `blocked`, or `failed` and explain the precise limit. Structural audits may pass for a partial result; this does not upgrade its status.
+
+## GitHub metadata
+
+A public repository link is an optional scoring addition, not a runtime input. Put a real anonymously accessible URL on the first line of `GITHUB_URL.txt` at the submission root and an optional relative deliverable path on line two. The linked content must match the submitted version. Never invent a URL or claim public accessibility without checking it.

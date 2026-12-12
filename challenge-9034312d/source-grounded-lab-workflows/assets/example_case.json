@@ -1,0 +1,18 @@
+{
+  "case_id": "synthetic-apparatus-route-interface",
+  "output_contract": {
+    "type": "object",
+    "properties": {
+      "editable_source": {"type": "string"},
+      "exports": {"type": "array"},
+      "source_log": {"type": "array"},
+      "change_records": {"type": "array"},
+      "status": {"type": "string"},
+      "uncertainty": {"type": "array"}
+    },
+    "required": ["editable_source", "exports", "source_log", "change_records", "status", "uncertainty"]
+  },
+  "own16rubric": {
+    "synthetic": "Preserve this synthetic metadata unchanged; it is not an official rubric."
+  }
+}
