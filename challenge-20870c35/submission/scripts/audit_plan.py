@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit narrative, timing, evidence, visuals, and Q&A in a schema-1.1 plan."""
+"""Audit narrative, timing, evidence, visuals, and Q&A in a schema-1.2 plan."""
 
 from __future__ import annotations
 
@@ -95,13 +95,22 @@ class PlanAudit:
                 result.append(item)
         return result
 
+    def evidence_indices(self, obj: dict[str, Any], key: str, path: str, evidence_count: int) -> None:
+        indices = obj.get(key)
+        if not isinstance(indices, list) or not indices:
+            self.issue("evidence", f"{path}.{key}", "must be a nonempty array of zero-based evidence indices")
+            return
+        for index in indices:
+            if not is_int(index) or index < 0 or index >= evidence_count:
+                self.issue("evidence", f"{path}.{key}", f"invalid evidence index: {index}")
+
     def run(self, plan: Any) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None]:
         if not isinstance(plan, dict):
             self.issue("schema", "$", "plan root must be an object")
             return self.report(None), None, None
         case_id = self.text(plan, "case_id", "$")
-        if plan.get("schema_version") != "1.1":
-            self.issue("schema", "schema_version", "must be exactly '1.1'")
+        if plan.get("schema_version") != "1.2":
+            self.issue("schema", "schema_version", "must be exactly '1.2'")
         if plan.get("mode") not in {"create", "adapt"}:
             self.issue("schema", "mode", "must be create or adapt")
         deck_key = "template" if plan.get("mode") == "create" else "source_deck"
@@ -130,9 +139,9 @@ class PlanAudit:
             "slides": [{
                 key: slide.get(key)
                 for key in (
-                    "id", "role", "title", "purpose", "claim", "claim_type", "evidence_strength",
-                    "strength_basis", "audience_relevance", "time_seconds", "transition", "uncertainty",
-                    "evidence", "images"
+                    "id", "role", "title", "title_evidence_indices", "purpose", "claim", "claim_type",
+                    "evidence_strength", "strength_basis", "audience_relevance", "time_seconds",
+                    "transition", "uncertainty", "evidence", "blocks", "textboxes", "images"
                 )
                 if key in slide
             } for slide in slides],
@@ -268,13 +277,6 @@ class PlanAudit:
                 self.issue("time_count", f"{path}.time_seconds", "main slides require positive time")
             elif slide.get("role") == "backup" and seconds != 0:
                 self.issue("time_count", f"{path}.time_seconds", "backup slides require zero time")
-            visible = " ".join(
-                paragraph.get("text", "")
-                for block in slide.get("blocks", []) if isinstance(block, dict)
-                for paragraph in block.get("paragraphs", []) if isinstance(paragraph, dict)
-            )
-            if normalized(slide.get("speaker_notes")) in {normalized(slide.get("claim")), normalized(visible)}:
-                self.issue("notes", f"{path}.speaker_notes", "must add explanation beyond the claim and visible text")
             evidence = slide.get("evidence")
             if not isinstance(evidence, list) or not evidence:
                 self.issue("evidence", f"{path}.evidence", "must be a nonempty array")
@@ -288,6 +290,46 @@ class PlanAudit:
                     self.text(entry, key, epath, "evidence")
                 if entry.get("source_id") not in source_ids:
                     self.issue("evidence", f"{epath}.source_id", "unknown source ID")
+            blocks = slide.get("blocks", [])
+            textboxes = slide.get("textboxes", [])
+            if not isinstance(blocks, list):
+                self.issue("evidence", f"{path}.blocks", "must be an array")
+                blocks = []
+            if not isinstance(textboxes, list):
+                self.issue("evidence", f"{path}.textboxes", "must be an array")
+                textboxes = []
+            visible_parts: list[str] = []
+            for bi, block in enumerate(blocks):
+                if not isinstance(block, dict):
+                    continue
+                paragraphs = block.get("paragraphs", [])
+                if not isinstance(paragraphs, list):
+                    continue
+                for pi, paragraph in enumerate(paragraphs):
+                    if not isinstance(paragraph, dict):
+                        continue
+                    text = paragraph.get("text", "")
+                    if isinstance(text, str):
+                        visible_parts.append(text)
+                    if isinstance(text, str) and text.strip():
+                        self.evidence_indices(paragraph, "evidence_indices", f"{path}.blocks[{bi}].paragraphs[{pi}]", len(evidence))
+            for ti, textbox in enumerate(textboxes):
+                if isinstance(textbox, dict) and isinstance(textbox.get("text"), str) and textbox["text"].strip():
+                    visible_parts.append(textbox["text"])
+                    self.evidence_indices(textbox, "evidence_indices", f"{path}.textboxes[{ti}]", len(evidence))
+            visible = " ".join(visible_parts)
+            self.evidence_indices(slide, "title_evidence_indices", path, len(evidence))
+            if normalized(slide.get("speaker_notes")) in {normalized(slide.get("claim")), normalized(visible)}:
+                self.issue("notes", f"{path}.speaker_notes", "must add explanation beyond the claim and visible text")
+            removals = slide.get("remove_shapes", [])
+            if not isinstance(removals, list):
+                self.issue("slides", f"{path}.remove_shapes", "must be an array of top-level shape IDs or exact names")
+            else:
+                if plan.get("mode") == "create" and removals:
+                    self.issue("slides", f"{path}.remove_shapes", "is only meaningful in adapt mode")
+                for request in removals:
+                    if not ((is_int(request) and request >= 0) or isinstance(request, str) and request.strip()):
+                        self.issue("slides", f"{path}.remove_shapes", f"invalid shape request: {request}")
             images = slide.get("images", [])
             if not isinstance(images, list):
                 self.issue("visual_binding", f"{path}.images", "must be an array")
@@ -430,6 +472,23 @@ def main() -> int:
         with plan_path.open("r", encoding="utf-8") as stream:
             plan = json.load(stream)
         audit = PlanAudit(plan_path)
+        protected_inputs = {plan_path}
+        for key in ("template", "source_deck"):
+            value = plan.get(key) if isinstance(plan, dict) else None
+            if isinstance(value, str) and value.strip():
+                protected_inputs.add(audit.resolve(value))
+        if isinstance(plan, dict):
+            for source in plan.get("sources", []) if isinstance(plan.get("sources"), list) else []:
+                if isinstance(source, dict) and isinstance(source.get("path"), str) and source["path"].strip():
+                    protected_inputs.add(audit.resolve(source["path"]))
+            for slide in plan.get("slides", []) if isinstance(plan.get("slides"), list) else []:
+                if isinstance(slide, dict):
+                    for image in slide.get("images", []) if isinstance(slide.get("images"), list) else []:
+                        if isinstance(image, dict) and isinstance(image.get("path"), str) and image["path"].strip():
+                            protected_inputs.add(audit.resolve(image["path"]))
+        collisions = sorted(str(path) for path in outputs if path in protected_inputs)
+        if collisions:
+            raise ValueError(f"audit outputs must never overwrite plan inputs, even with --force: {collisions}")
         report, evidence_map, qa_brief = audit.run(plan)
         atomic_write(report_path, report)
         if evidence_map is not None and qa_brief is not None:

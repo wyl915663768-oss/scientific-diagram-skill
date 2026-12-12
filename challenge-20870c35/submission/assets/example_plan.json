@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.1",
+  "schema_version": "1.2",
   "case_id": "synthetic-interface-example",
   "example_only": true,
   "not_an_official_case": true,
@@ -49,6 +49,7 @@
       "id": "s01",
       "role": "main",
       "layout": "Title Slide",
+      "title_evidence_indices": [0],
       "title": "Synthetic study question",
       "purpose": "Introduce the interface-only research question.",
       "claim": "This synthetic example demonstrates page-level provenance without a scientific claim.",
@@ -72,7 +73,8 @@
           "placeholder": "subtitle",
           "paragraphs": [
             {
-              "text": "Replace this synthetic text with actual study context"
+              "text": "Replace this synthetic text with actual study context",
+              "evidence_indices": [0]
             }
           ]
         }
@@ -84,6 +86,7 @@
       "id": "s02",
       "role": "main",
       "layout": "Title and Content",
+      "title_evidence_indices": [0],
       "title": "Synthetic design and control",
       "purpose": "Show how design and control statements remain traceable.",
       "claim": "The synthetic design placeholder is linked to a methods locator and a spoken qualification.",
@@ -108,6 +111,7 @@
           "paragraphs": [
             {
               "text": "Replace with actual design, controls, and scope.",
+              "evidence_indices": [0],
               "font_size": 20
             }
           ]
@@ -120,6 +124,7 @@
       "id": "s03",
       "role": "main",
       "layout": "Title Only",
+      "title_evidence_indices": [0],
       "title": "Synthetic result and evidence boundary",
       "purpose": "Demonstrate a result-claim-to-image mapping and its limitation.",
       "claim": "The synthetic result statement is explicitly bound to a placeholder figure and locator.",
@@ -149,7 +154,8 @@
           "text": "Synthetic figure placeholder; not a scientific result",
           "font_size": 14,
           "font_family": "Arial",
-          "color": "#444444"
+          "color": "#444444",
+          "evidence_indices": [0]
         }
       ],
       "images": [
@@ -171,6 +177,7 @@
       "id": "b01",
       "role": "backup",
       "layout": "Title and Content",
+      "title_evidence_indices": [0],
       "title": "Synthetic limitation appendix",
       "purpose": "Answer a permitted follow-up without adding main-talk time.",
       "claim": "The appendix demonstrates a zero-time backup page and Q&A back-reference.",
@@ -195,6 +202,7 @@
           "paragraphs": [
             {
               "text": "Replace with an actual source-supported limitation.",
+              "evidence_indices": [0],
               "font_size": 20
             }
           ]

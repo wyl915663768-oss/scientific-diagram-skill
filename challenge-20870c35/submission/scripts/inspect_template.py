@@ -46,6 +46,20 @@ def placeholder_record(shape: Any) -> dict[str, Any]:
     }
 
 
+def slide_shape_record(shape: Any) -> dict[str, Any]:
+    placeholder = None
+    if shape.is_placeholder:
+        placeholder = {"idx": shape.placeholder_format.idx, "type": str(shape.placeholder_format.type)}
+    return {
+        "shape_id": shape.shape_id,
+        "name": shape.name,
+        "shape_type": str(shape.shape_type),
+        "placeholder": placeholder,
+        "geometry_inches": geometry(shape),
+        "text_excerpt": shape.text_frame.text[:500] if getattr(shape, "has_text_frame", False) else None,
+    }
+
+
 def layout_record(layout: Any, index: int | None = None) -> dict[str, Any]:
     return {
         "index": index,
@@ -97,6 +111,7 @@ def inspect(deck: Path) -> dict[str, Any]:
             "layout_part": str(slide.slide_layout.part.partname),
             "title": title,
             "shape_count": len(slide.shapes),
+            "shapes": [slide_shape_record(shape) for shape in slide.shapes],
             "has_notes": slide.has_notes_slide,
         })
     return {
@@ -120,12 +135,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", required=True)
     parser.add_argument("--out", required=True)
+    parser.add_argument("--force", action="store_true", help="Replace an existing inventory deliberately")
     args = parser.parse_args()
     deck = Path(args.input).expanduser().resolve(strict=False)
     output = Path(args.out).expanduser().resolve(strict=False)
     try:
         if output == deck:
             raise ValueError("inventory output must not overwrite the input deck")
+        if output.exists() and not args.force:
+            raise ValueError("inventory output exists; use --force deliberately")
         if not deck.is_file():
             raise ValueError(f"input deck is not a regular file: {deck}")
         report = inspect(deck)

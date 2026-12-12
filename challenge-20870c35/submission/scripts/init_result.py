@@ -50,7 +50,55 @@ def contract_fields(case: dict[str, Any]) -> tuple[list[str], dict[str, Any]]:
 
 
 def initial_value(schema: Any) -> Any:
-    return copy.deepcopy(schema["default"]) if isinstance(schema, dict) and "default" in schema else None
+    if not isinstance(schema, dict):
+        return None
+    if "default" in schema:
+        return copy.deepcopy(schema["default"])
+    for key in ("anyOf", "oneOf"):
+        options = schema.get(key)
+        if isinstance(options, list) and options:
+            nullable = next((option for option in options if isinstance(option, dict) and option.get("type") == "null"), None)
+            return initial_value(nullable if nullable is not None else options[0])
+    if "enum" in schema and isinstance(schema["enum"], list) and schema["enum"]:
+        return copy.deepcopy(schema["enum"][0])
+    kind = schema.get("type")
+    if isinstance(kind, list):
+        if "null" in kind:
+            return None
+        kind = kind[0] if kind else None
+    return {"object": {}, "array": [], "string": "", "number": 0, "integer": 0,
+            "boolean": False, "null": None}.get(kind)
+
+
+def initial_status(case: dict[str, Any]) -> str:
+    _, schemas = contract_fields(case)
+    schema = schemas.get("status", {})
+    allowed = schema.get("enum", []) if isinstance(schema, dict) else []
+    if isinstance(allowed, list) and allowed:
+        status = next((value for value in ("in_progress", "partial", "blocked", "failed", "failure") if value in allowed), None)
+        if status is None:
+            raise ValueError("case status enum has no honest initialization state")
+        return status
+    return "in_progress"
+
+
+def root_matches_schema(value: Any, schema: Any) -> bool:
+    if not isinstance(schema, dict):
+        return True
+    if "enum" in schema and value not in schema.get("enum", []):
+        return False
+    for key in ("anyOf", "oneOf"):
+        if isinstance(schema.get(key), list):
+            return any(root_matches_schema(value, option) for option in schema[key])
+    kind = schema.get("type")
+    kinds = kind if isinstance(kind, list) else [kind]
+    checks = {
+        "object": isinstance(value, dict), "array": isinstance(value, list), "string": isinstance(value, str),
+        "number": isinstance(value, (int, float)) and not isinstance(value, bool),
+        "integer": isinstance(value, int) and not isinstance(value, bool),
+        "boolean": isinstance(value, bool), "null": value is None,
+    }
+    return kind is None or any(checks[item] for item in kinds if item in checks)
 
 
 def main() -> int:
@@ -73,7 +121,7 @@ def main() -> int:
             raise ValueError(f"refusing to overwrite existing result: {output}")
         result: dict[str, Any] = {
             "case_id": case_id,
-            "status": "in_progress",
+            "status": initial_status(case),
             "summary": "Initialized; source review, slide authoring, and rendering have not completed.",
             "artifacts": {},
             "sources": [],
@@ -98,6 +146,9 @@ def main() -> int:
         added_fields = [field for field in fields if field not in result]
         for field in added_fields:
             result[field] = initial_value(schemas.get(field))
+        for field in fields:
+            if not root_matches_schema(result.get(field), schemas.get(field)):
+                result[field] = initial_value(schemas.get(field))
         output.parent.mkdir(parents=True, exist_ok=True)
         with output.open("x", encoding="utf-8") as handle:
             json.dump(result, handle, ensure_ascii=False, indent=2, allow_nan=False)

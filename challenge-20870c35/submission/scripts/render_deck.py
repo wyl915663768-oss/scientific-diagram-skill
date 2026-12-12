@@ -35,9 +35,9 @@ from pptx import Presentation
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 COMMAND_OUTPUT_LIMIT = 20_000
-VERSION_TIMEOUT_SECONDS = 30
-AUXILIARY_TIMEOUT_SECONDS = 60
-CONVERSION_TIMEOUT_SECONDS = 600
+VERSION_TIMEOUT_SECONDS = 10
+AUXILIARY_TIMEOUT_SECONDS = 20
+CONVERSION_TIMEOUT_SECONDS = 120
 STRICT_SLIDE_NAME = re.compile(r"slide-(\d+)\.png$")
 RAW_PAGE_NAME = re.compile(r"page-(\d+)\.png$")
 # Tool paths are resolved exclusively from CLI overrides or PATH.
@@ -386,13 +386,15 @@ def inspect_png(path: Path) -> tuple[int, int, str]:
             raise ValueError(f"unexpected Pillow image format: {image.format!r}")
         width, height = image.size
         image.verify()
+    with Image.open(path) as image:
+        image.load()
     if width <= 0 or height <= 0:
         raise ValueError(f"invalid PNG dimensions: {width}x{height}")
     return width, height, "PNG"
 
 
 def prepare_output(input_path: Path, out_dir: Path, report: dict[str, Any]) -> None:
-    """Create output paths and remove only artifacts owned by earlier runs."""
+    """Validate output paths without deleting the previous valid export."""
 
     source = input_path.resolve(strict=False)
     destination_ids = [
@@ -437,8 +439,8 @@ def prepare_output(input_path: Path, out_dir: Path, report: dict[str, Any]) -> N
                     {"artifact": str(path), "input": str(input_path)},
                 )
             if path.is_symlink() or path.is_file():
-                path.unlink()
-            elif path.exists():
+                continue
+            if path.exists():
                 raise IsADirectoryError(str(path))
     except RenderStopped:
         raise
@@ -465,6 +467,54 @@ def write_report(report_path: Path, report: dict[str, Any]) -> None:
             temporary.unlink()
 
 
+def publish_file(source: Path, destination: Path) -> None:
+    """Atomically replace one generated artifact only after full render validation."""
+    temporary = destination.with_name(f".{destination.name}.{os.getpid()}.tmp")
+    try:
+        shutil.copyfile(source, temporary)
+        if sha256_file(temporary) != sha256_file(source):
+            raise ValueError(f"published hash differs from staged source: {destination}")
+        os.replace(temporary, destination)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+
+
+def publish_group(pairs: list[tuple[Path, Path]], out_dir: Path) -> None:
+    """Publish a validated set with rollback if any individual replacement fails."""
+    with tempfile.TemporaryDirectory(prefix=".render-backup-", dir=out_dir) as backup_name:
+        backup_dir = Path(backup_name)
+        backups: dict[Path, Path | None] = {}
+        for index, (_, destination) in enumerate(pairs):
+            if destination.is_file() or destination.is_symlink():
+                backup = backup_dir / str(index)
+                shutil.copyfile(destination, backup)
+                backups[destination] = backup
+            elif destination.exists():
+                raise IsADirectoryError(str(destination))
+            else:
+                backups[destination] = None
+        published: list[Path] = []
+        try:
+            for source, destination in pairs:
+                publish_file(source, destination)
+                published.append(destination)
+        except (OSError, ValueError) as original_error:
+            rollback_errors = []
+            for destination in reversed(published):
+                try:
+                    backup = backups[destination]
+                    if backup is None:
+                        destination.unlink(missing_ok=True)
+                    else:
+                        publish_file(backup, destination)
+                except (OSError, ValueError) as rollback_error:
+                    rollback_errors.append(f"{destination}: {rollback_error}")
+            if rollback_errors:
+                raise OSError(f"publish failed: {original_error}; rollback errors: {rollback_errors}") from original_error
+            raise
+
+
 def execute_render(args: argparse.Namespace, report: dict[str, Any]) -> None:
     """Execute all rendering stages, recording evidence as each stage completes."""
 
@@ -477,6 +527,7 @@ def execute_render(args: argparse.Namespace, report: dict[str, Any]) -> None:
     report["slides_directory"] = str(slides_dir)
     report["pdf"]["path"] = str(pdf_path)
     report["dpi"] = args.dpi
+    report["conversion_timeout_seconds"] = args.conversion_timeout_seconds
 
     prepare_output(input_path, out_dir, report)
     if not input_path.is_file():
@@ -521,9 +572,11 @@ def execute_render(args: argparse.Namespace, report: dict[str, Any]) -> None:
         profile = temporary / "libreoffice-profile"
         conversion_out = temporary / "pdf"
         raw_png_dir = temporary / "png"
+        verified_png_dir = temporary / "verified-png"
         profile.mkdir()
         conversion_out.mkdir()
         raw_png_dir.mkdir()
+        verified_png_dir.mkdir()
 
         conversion_command = [
             soffice,
@@ -541,7 +594,7 @@ def execute_render(args: argparse.Namespace, report: dict[str, Any]) -> None:
         ]
         command_index = len(report["commands"])
         result = run_command(
-            conversion_command, report, timeout=CONVERSION_TIMEOUT_SECONDS
+            conversion_command, report, timeout=args.conversion_timeout_seconds
         )
         if result is None or result.returncode != 0:
             stop(
@@ -567,25 +620,11 @@ def execute_render(args: argparse.Namespace, report: dict[str, Any]) -> None:
                     "The converted PDF does not start with %PDF.",
                     {"pdf": str(generated_pdf)},
                 )
-        try:
-            shutil.copyfile(generated_pdf, pdf_path)
-            if pdf_path.stat().st_size == 0:
-                raise ValueError("published PDF is empty")
-            with pdf_path.open("rb") as stream:
-                if stream.read(5) != b"%PDF-":
-                    raise ValueError("published PDF has an invalid signature")
-        except (OSError, ValueError) as exc:
-            stop(
-                report,
-                "pdf_publish_failed",
-                "The converted PDF could not be published and verified.",
-                {"pdf": str(pdf_path), "error": str(exc)},
-            )
-        report["pdf_sha256"] = sha256_file(pdf_path)
+        report["pdf_sha256"] = sha256_file(generated_pdf)
         report["pdf"]["sha256"] = report["pdf_sha256"]
-        report["pdf"]["size_bytes"] = pdf_path.stat().st_size
+        report["pdf"]["size_bytes"] = generated_pdf.stat().st_size
 
-        record_pdf_page_count(pdf_path, report)
+        record_pdf_page_count(generated_pdf, report)
         if (
             report["pdf_page_count"] is not None
             and report["pdf_page_count"] != deck_slide_count
@@ -606,11 +645,11 @@ def execute_render(args: argparse.Namespace, report: dict[str, Any]) -> None:
             "-png",
             "-r",
             str(args.dpi),
-            str(pdf_path),
+            str(generated_pdf),
             str(raw_png_dir / "page"),
         ]
         command_index = len(report["commands"])
-        result = run_command(png_command, report, timeout=CONVERSION_TIMEOUT_SECONDS)
+        result = run_command(png_command, report, timeout=args.conversion_timeout_seconds)
         if result is None or result.returncode != 0:
             stop(
                 report,
@@ -627,6 +666,7 @@ def execute_render(args: argparse.Namespace, report: dict[str, Any]) -> None:
         pages.sort(key=lambda item: item[0])
         seen_pages: set[int] = set()
         valid_png_count = 0
+        publish_pairs: list[tuple[Path, Path]] = []
         for page_number, raw_path in pages:
             destination = slides_dir / f"slide-{page_number:03d}.png"
             png_record: dict[str, Any] = {
@@ -650,20 +690,23 @@ def execute_render(args: argparse.Namespace, report: dict[str, Any]) -> None:
                 )
                 continue
             seen_pages.add(page_number)
+            staged = verified_png_dir / f"slide-{page_number:03d}.png"
             try:
                 inspect_png(raw_path)
-                shutil.copyfile(raw_path, destination)
-                width, height, image_format = inspect_png(destination)
+                shutil.copyfile(raw_path, staged)
+                width, height, image_format = inspect_png(staged)
                 png_record.update(
                     {
                         "valid": True,
-                        "size_bytes": destination.stat().st_size,
+                        "size_bytes": staged.stat().st_size,
                         "width_px": width,
                         "height_px": height,
                         "dimensions_px": [width, height],
                         "format": image_format,
+                        "sha256": sha256_file(staged),
                     }
                 )
+                publish_pairs.append((staged, destination))
                 valid_png_count += 1
             except (OSError, ValueError) as exc:
                 png_record["error"] = str(exc)
@@ -691,6 +734,11 @@ def execute_render(args: argparse.Namespace, report: dict[str, Any]) -> None:
                     "unexpected_page_numbers": sorted(seen_pages - expected_pages),
                 },
             )
+        if not report["errors"]:
+            try:
+                publish_group([(generated_pdf, pdf_path), *publish_pairs], out_dir)
+            except (OSError, ValueError) as exc:
+                stop(report, "publish_failed", "Validated render artifacts could not be published.", {"error": str(exc)})
 
 
 def new_report() -> dict[str, Any]:
@@ -708,6 +756,7 @@ def new_report() -> dict[str, Any]:
         "output_directory": None,
         "slides_directory": None,
         "dpi": None,
+        "conversion_timeout_seconds": None,
         "pdf_sha256": None,
         "pdf_page_count": None,
         "pdf_page_count_method": None,
@@ -763,6 +812,8 @@ def build_parser() -> JSONArgumentParser:
     parser.add_argument("--input", required=True, help="Input PPTX deck")
     parser.add_argument("--out", required=True, help="Output directory")
     parser.add_argument("--dpi", type=positive_integer, default=150, help="PNG resolution (default: 150)")
+    parser.add_argument("--conversion-timeout-seconds", type=positive_integer, default=CONVERSION_TIMEOUT_SECONDS,
+                        help="Timeout for each conversion/rasterization process (default: 120)")
     parser.add_argument("--soffice", help="LibreOffice executable path or PATH name")
     parser.add_argument("--pdftoppm", help="pdftoppm executable path or PATH name")
     return parser

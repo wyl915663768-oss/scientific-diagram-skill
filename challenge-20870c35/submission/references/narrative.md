@@ -65,7 +65,7 @@ Choose a page object according to evidence type:
 - qualitative observation → source image retaining condition, stain, scale, and annotation;
 - literature gap → precise section/table references rather than an uncited field-wide assertion.
 
-A figure on a slide is not automatically evidence for that slide’s claim. `evidence_indices` records which evidence entries each image supports. When combining panels or results, provide multiple evidence entries. “Entire paper” is not a precise locator for a numeric or figure-specific statement.
+A figure on a slide is not automatically evidence for that slide’s claim. `evidence_indices` records which evidence entries each visible title, paragraph, textbox, and image supports. When combining panels or results, provide multiple evidence entries. “Entire paper” is not a precise locator for a numeric or figure-specific statement. A slide-level bibliography cannot substitute for element-level bindings when the page contains several statements.
 
 Use `contain` to preserve the full image. `cover` requires a crop rationale and a check that no necessary label, axis, legend, scale bar, condition, or significance marker is lost. If a new local figure number is introduced, record the correspondence explicitly, for example `Slide Fig. 2 = paper Fig. 5c`.
 

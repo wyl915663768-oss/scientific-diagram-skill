@@ -1113,6 +1113,7 @@ def new_report(args: argparse.Namespace) -> dict[str, Any]:
         "finished_at": None,
         "deck_path": str(Path(args.deck).expanduser().resolve(strict=False)),
         "plan_path": str(Path(args.plan).expanduser().resolve(strict=False)),
+        "plan_sha256": None,
         "render_report_path": str(Path(args.render_report).expanduser().resolve(strict=False))
         if args.render_report
         else None,
@@ -1185,6 +1186,12 @@ def execute_audit(args: argparse.Namespace, report: dict[str, Any], checks: Audi
             "Deck does not exist or is not a regular file.",
             {"path": str(deck_path)},
         )
+
+    if plan_path.is_file():
+        try:
+            report["plan_sha256"] = sha256_file(plan_path)
+        except OSError as exc:
+            checks.add("plan.readable", "fail", "Plan could not be read for SHA-256.", {"error": str(exc)})
 
     try:
         plan = load_json(plan_path)

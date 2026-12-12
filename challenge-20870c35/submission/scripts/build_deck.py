@@ -150,7 +150,7 @@ def collect_input_paths(data: dict[str, Any], base: Path) -> set[Path]:
 
 def validate_plan(data: Any, base: Path) -> tuple[dict[str, Any], dict[str, Path], float]:
     require(isinstance(data, dict), "INVALID_PLAN", "Plan root must be a JSON object")
-    require(data.get("schema_version") == "1.1", "INVALID_SCHEMA", "schema_version must be '1.1'")
+    require(data.get("schema_version") == "1.2", "INVALID_SCHEMA", "schema_version must be '1.2'")
     require_string(data.get("case_id"), "case_id")
     require(data.get("mode") in ("create", "adapt"), "INVALID_MODE", "mode must be create or adapt")
     audit = data.get("audit", {})
@@ -198,6 +198,14 @@ def validate_plan(data: Any, base: Path) -> tuple[dict[str, Any], dict[str, Path
                 require_string(slide[key], f"{where}.{key}", empty=True)
         for kind in ("blocks", "textboxes", "images"):
             require(isinstance(slide.get(kind, []), list), "INVALID_SLIDE", f"{where}.{kind} must be an array")
+        removals = slide.get("remove_shapes", [])
+        require(isinstance(removals, list), "INVALID_SLIDE", f"{where}.remove_shapes must be an array")
+        require(data["mode"] == "adapt" or not removals, "INVALID_SLIDE",
+                f"{where}.remove_shapes is only supported in adapt mode")
+        for request in removals:
+            require((isinstance(request, int) and not isinstance(request, bool) and request >= 0) or
+                    (isinstance(request, str) and bool(request.strip())), "INVALID_SLIDE",
+                    f"{where}.remove_shapes entries must be shape IDs or exact names")
         for bi, block in enumerate(slide.get("blocks", [])):
             require(isinstance(block, dict), "INVALID_BLOCK", f"{where}.blocks[{bi}] must be an object")
             placeholder = block.get("placeholder", "body")
@@ -347,7 +355,8 @@ def apply_block(slide: Any, block: dict[str, Any], slide_id: str, block_index: i
         apply_run_format(run, spec)
     return {"kind": "title" if shape == title_placeholder(slide) else "placeholder",
             "requested": request, "name": shape.name, "idx": shape.placeholder_format.idx,
-            "type": str(shape.placeholder_format.type), "block_index": block_index}
+            "type": str(shape.placeholder_format.type), "block_index": block_index,
+            "paragraph_evidence_indices": [spec.get("evidence_indices", []) for spec in block["paragraphs"]]}
 
 
 def check_in_slide(box: dict[str, Any], prs: Presentation, where: str) -> None:
@@ -369,7 +378,8 @@ def add_textbox(slide: Any, prs: Presentation, spec: dict[str, Any]) -> dict[str
         run.text = line
         apply_run_format(run, spec)
     return {"id": spec["id"], "box_inches": {key: spec[key] for key in ("x", "y", "w", "h")},
-            "font_size": spec["font_size"], "font_family": spec["font_family"]}
+            "font_size": spec["font_size"], "font_family": spec["font_family"],
+            "evidence_indices": spec.get("evidence_indices", [])}
 
 
 def add_image(slide: Any, prs: Presentation, spec: dict[str, Any], path: Path,
@@ -404,6 +414,29 @@ def add_image(slide: Any, prs: Presentation, spec: dict[str, Any], path: Path,
             "placed_box_inches": {"x": out_x, "y": out_y, "w": out_w, "h": out_h},
             "symmetric_crop": crop, "alt_text": spec.get("alt_text"), "caption": spec.get("caption"),
             "evidence_indices": spec.get("evidence_indices", []), "crop_rationale": spec.get("crop_rationale")}
+
+
+def remove_planned_shape(slide: Any, request: str | int) -> dict[str, Any]:
+    matches = []
+    for shape in slide.shapes:
+        if isinstance(request, int) and not isinstance(request, bool) and shape.shape_id == request:
+            matches.append(shape)
+        elif isinstance(request, str) and shape.name == request:
+            matches.append(shape)
+    require(len(matches) == 1, "SHAPE_REMOVAL_AMBIGUOUS",
+            "Explicit shape removal must match exactly one top-level shape", request=request,
+            match_count=len(matches))
+    shape = matches[0]
+    record = {
+        "request": request,
+        "shape_id": shape.shape_id,
+        "name": shape.name,
+        "shape_type": str(shape.shape_type),
+        "text_excerpt": shape.text_frame.text[:500] if getattr(shape, "has_text_frame", False) else None,
+    }
+    element = shape._element
+    element.getparent().remove(element)
+    return record
 
 
 def notes_text(slide: dict[str, Any]) -> str:
@@ -459,6 +492,14 @@ def verify_deck(path: Path, plan: dict[str, Any], expected_layouts: list[dict[st
         related_layout = slide.part.part_related_by(RT.SLIDE_LAYOUT)
         require(related_layout == slide.slide_layout.part and slide.slide_layout.slide_master is not None,
                 "VERIFY_RELATIONSHIPS", "Slide lacks real layout/master relationships", slide_id=spec["id"])
+        for request in spec.get("remove_shapes", []):
+            still_present = any(
+                (isinstance(request, int) and not isinstance(request, bool) and shape.shape_id == request) or
+                (isinstance(request, str) and shape.name == request)
+                for shape in slide.shapes
+            )
+            require(not still_present, "VERIFY_SHAPE_REMOVAL",
+                    "Explicitly removed shape reappeared after save", slide_id=spec["id"], request=request)
 
 
 def save_and_verify(prs: Presentation, output: Path, plan: dict[str, Any],
@@ -500,7 +541,8 @@ def hash_sources(data: dict[str, Any], sources: dict[str, Path], report: dict[st
 def build(data: dict[str, Any], plan_file: Path, output: Path, report: dict[str, Any]) -> None:
     base = plan_file.parent
     data, source_paths, min_font = validate_plan(data, base)
-    report.update({"case_id": data["case_id"], "mode": data["mode"], "audit": {"min_font_pt": min_font}})
+    report.update({"case_id": data["case_id"], "mode": data["mode"], "plan_sha256": sha256_file(plan_file),
+                   "audit": {"min_font_pt": min_font}})
     input_key = "template" if data["mode"] == "create" else "source_deck"
     input_deck = plan_path(data.get(input_key), base, input_key)
     require(input_deck.is_file(), "MISSING_TEMPLATE" if input_key == "template" else "MISSING_SOURCE_DECK",
@@ -529,9 +571,12 @@ def build(data: dict[str, Any], plan_file: Path, output: Path, report: dict[str,
     layouts: list[dict[str, str]] = []
     for si, spec in enumerate(data["slides"]):
         slide = prs.slides[si] if data["mode"] == "adapt" else prs.slides.add_slide(requested_layouts[si])
+        removed_shapes = [remove_planned_shape(slide, request) for request in spec.get("remove_shapes", [])]
         title = set_title(slide, spec["title"])
         record: dict[str, Any] = {"position": si + 1, "id": spec["id"], "title_shape": title.name,
+                                  "title_evidence_indices": spec.get("title_evidence_indices", []),
                                   "layout": layout_record(slide), "placeholders_used": [],
+                                  "removed_shapes": removed_shapes,
                                   "explicit_textboxes": [], "images": []}
         layouts.append(record["layout"])
         for bi, block in enumerate(spec.get("blocks", [])):
@@ -576,7 +621,7 @@ def write_json_atomic(path: Path, value: dict[str, Any]) -> None:
 
 
 def new_report() -> dict[str, Any]:
-    return {"status": "failed", "case_id": None, "mode": None, "scope": SCOPE,
+    return {"status": "failed", "case_id": None, "mode": None, "plan_sha256": None, "scope": SCOPE,
             "dependencies": {"python": platform.python_version(), "python-pptx": pptx.__version__,
                              "Pillow": PIL.__version__}, "warnings": [], "errors": []}
 

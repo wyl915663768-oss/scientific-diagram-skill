@@ -15,6 +15,8 @@ Preserve `case_id` and every original `output_contract` field, nesting, value ty
 
 Use only actual source files as scientific evidence. Do not infer findings from filenames, domain labels, expected mechanisms, or template example text. Synthetic files in `assets/` demonstrate interfaces only; they are not organizer answers.
 
+For the fixed 900-second/64-request budget, record a monotonic start time and reserve the final 120 seconds for reviews, result finalization, and reopening key artifacts. Target a source ledger and audited plan by 300 seconds, a built PPTX plus partial checkpoint by 450 seconds, and real rendering plus structural audit by 650 seconds; compress optional figure work before delaying these checkpoints. Batch related file reads and reviews instead of spending one request per small item. Use contact sheets for sequence triage, then inspect full-resolution pages. Retry a failed stage only after a diagnosed change and at most twice for the same cause. Scripts cannot enforce the agent's request count, so track it explicitly.
+
 ## Required outcome and closest non-triggers
 
 The required outcome is a source-faithful, editable presentation whose page order, emphasis, spoken notes, timing, and Q&A are explicitly adapted to the case. Every substantive statement must have a precise source locator and a stated evidence strength. This Skill does not perform paper-writing, generate missing scientific results, or redraw scientific data without source data and a transformation record.
@@ -33,11 +35,21 @@ python "$SKILL_DIR/scripts/init_result.py" \
 
 python "$SKILL_DIR/scripts/inspect_template.py" \
   --input /app/work/TEMPLATE_OR_DECK.pptx \
-  --out /app/work/template-inventory.json
+  --out /app/output/template-inventory.json
 ```
 
 4. Create `/app/output/source-ledger.json` with stable source IDs, actual paths, versions, SHA-256 values when available, and section/page/figure/table/data locators. A page number without file identity is insufficient when versions may differ.
-5. If required material is missing, distinguish `missing_material`, `unreadable_source`, and `unsupported_claim`. Preserve independent audits and do not author dependent scientific claims.
+5. When a source figure or table must appear on a slide, render the actual PDF page with `extract_pdf_asset.py`; omit crop for a full page or use normalized coordinates only after inspecting that page. Keep its asset report under `/app/output/source-assets/` and inspect the output for retained labels and legibility:
+
+```bash
+python "$SKILL_DIR/scripts/extract_pdf_asset.py" \
+  --pdf /input/materials/paper.pdf --page 7 --dpi 300 \
+  --crop 0.08 0.12 0.84 0.55 \
+  --out /app/work/figures/paper-p7-fig3.png \
+  --report /app/output/source-assets/paper-p7-fig3.json
+```
+
+6. If required material is missing, distinguish `missing_material`, `unreadable_source`, and `unsupported_claim`. Preserve independent audits and do not author dependent scientific claims.
 
 ## 2. Establish the argument before choosing layouts
 
@@ -49,11 +61,12 @@ Allocate available speaking seconds across main slides. If Q&A is included in th
 
 ## 3. Author one auditable page plan
 
-Write `/app/work/deck-plan.json` using schema `1.1` and the contract. For every slide, specify:
+Write `/app/output/deck-plan.json` using schema `1.2` and the contract. For every slide, specify:
 
 - stable ID, `main` or `backup` role, purpose, exact title, one concise claim, and audience relevance;
 - claim type, evidence strength, and the basis for that strength;
 - precise evidence entries and figure/table/data bindings for every substantive statement and image;
+- `title_evidence_indices` for each visible title and `evidence_indices` for every nonempty placeholder paragraph, textbox, and image;
 - speaker notes that explain the inference, qualification, and transition rather than repeat visible text;
 - time allocation, actual layout/placeholders, bounded visuals, and any uncertainty;
 - deliberate textbox fallback when no suitable placeholder exists.
@@ -68,7 +81,7 @@ Prepare at least three source-bound Q&A entries covering method, data/evidence, 
 
 ```bash
 python "$SKILL_DIR/scripts/audit_plan.py" \
-  --plan /app/work/deck-plan.json \
+  --plan /app/output/deck-plan.json \
   --report /app/output/plan-audit.json \
   --evidence-out /app/output/evidence-map.json \
   --qa-out /app/output/qa-brief.json
@@ -81,11 +94,11 @@ A nonzero exit means the plan is not build-ready. Correct the plan rather than o
 Choose the mode deliberately:
 
 - **create**: apply an actual target template to newly authored slides, or deliberately rebuild from a starting deck's masters/layouts when the case permits replacement of its slides. The builder removes example/original slides only in the output copy while retaining masters, layouts, and theme.
-- **adapt**: edit an existing deck while retaining its current layout relationships and non-targeted objects. One plan entry is required per existing slide in current order; count must remain unchanged. Do not use this mode for unreported deletion, reordering, or wholesale restyling.
+- **adapt**: edit an existing deck while retaining its current layout relationships and non-targeted objects. One plan entry is required per existing slide in current order; count must remain unchanged. Classify actual top-level shapes from the inventory. Use `remove_shapes` only for explicitly identified obsolete content and record each removal; all unlisted objects remain. Do not use this mode for unreported deletion, reordering, or wholesale restyling.
 
 ```bash
 python "$SKILL_DIR/scripts/build_deck.py" \
-  --plan /app/work/deck-plan.json \
+  --plan /app/output/deck-plan.json \
   --output /app/output/presentation.pptx \
   --report /app/output/build-report.json
 ```
@@ -93,6 +106,8 @@ python "$SKILL_DIR/scripts/build_deck.py" \
 Prefer real title/body placeholders and leave formatting unset when the layout/theme should supply it. Textboxes require explicit font and bounds and must be recorded as inheritance fallbacks. Resolve missing layouts/placeholders, incomplete evidence, out-of-slide objects, missing images, and undersized explicit fonts instead of hiding overflow through aggressive shrinking.
 
 The builder reopens the output and verifies slide count, titles, notes, layouts, and slide-layout/master relationships. `--force` is only for deliberately replacing generated outputs during iteration; it never authorizes input replacement.
+
+Keep the current plan, template inventory, source-asset reports, and build report under `/app/output` from the start. After a successful build—or immediately after a later-stage failure—populate available contract fields and run the step-9 finalizer as a checkpoint even when render/review files are still missing. It will retain an honest `partial` result with actual artifact links. Do not leave the initialized `in_progress` JSON as the only deliverable until the time budget expires.
 
 ## 6. Render the exact saved deck
 
@@ -102,14 +117,24 @@ python "$SKILL_DIR/scripts/render_deck.py" \
   --out /app/output/rendered --dpi 150
 ```
 
-The required chain is real LibreOffice conversion followed by Poppler rasterization. The report retains commands, versions, font inventory when available, hashes, PDF page count, PNG dimensions, warnings, and errors. A missing renderer or failed conversion leaves an honest partial result; a PPTX thumbnail, valid ZIP, or screenshot of a plan is not a substitute.
+The required chain is real LibreOffice conversion followed by Poppler rasterization. The report retains commands, versions, font inventory when available, hashes, PDF page count, PNG dimensions, warnings, and errors. Conversion and rasterization default to 120 seconds each; use `--conversion-timeout-seconds` deliberately within the case budget. The renderer stages and validates the full PDF/PNG set before publishing it; a missing input, failed conversion, or invalid rasterization does not delete the previous valid export. A missing renderer or failed conversion leaves an honest partial result; a PPTX thumbnail, valid ZIP, or screenshot of a plan is not a substitute.
+
+After a complete render, generate labeled contact sheets for efficient sequence triage:
+
+```bash
+python "$SKILL_DIR/scripts/make_contact_sheet.py" \
+  --render-report /app/output/rendered/render-report.json \
+  --out-dir /app/output/rendered/contact-sheets --columns 3 --rows 2
+```
+
+Use the sheets to inspect order, consistency, blank pages, and template residue. Open every individual PNG for final review, with particular attention to dense figures; a contact sheet alone does not establish legibility.
 
 ## 7. Run structural and provenance checks
 
 ```bash
 python "$SKILL_DIR/scripts/audit_deck.py" \
   --deck /app/output/presentation.pptx \
-  --plan /app/work/deck-plan.json \
+  --plan /app/output/deck-plan.json \
   --render-report /app/output/rendered/render-report.json \
   --out /app/output/deck-audit.json
 ```
@@ -120,7 +145,7 @@ Resolve every failed check. Warnings remain visible and require a specific dispo
 
 Copy and complete the two review schemas in [references/contracts.md](references/contracts.md); synthetic examples are in `assets/`. Record the actual deck SHA-256 in both.
 
-**Scientific review:** compare every visible claim, number, comparator, unit, figure/table reference, caption, note, evidence-strength label, and Q&A answer against the actual source. Check that selection and ordering serve the audience and that exclusions did not remove contradictory or limiting evidence. Record each slide independently.
+**Scientific review:** compare every visible title, bullet/paragraph, textbox, number, comparator, unit, figure/table reference, caption, note, evidence-strength label, and Q&A answer against the actual source. Follow each element's `evidence_indices` to its cited locator and check that the locator supports that specific wording. Check that selection and ordering serve the audience and that exclusions or explicit shape removals did not remove contradictory or limiting evidence. Record each slide independently.
 
 **Visual review:** open every generated PNG at useful resolution. Check clipping, overflow, unintended wrapping, tiny text, CJK/Latin substitution, contrast, alignment, masters/layouts, footers, page numbers, crop boundaries, axes, legends, scale bars, figure identity, blank/template-example content, and PDF/PNG count agreement. Check the full sequence and time coverage, not only the cover.
 
@@ -133,12 +158,12 @@ Populate all case-specific `output_contract` fields in `/app/output/result.json`
 ```bash
 python "$SKILL_DIR/scripts/finalize_result.py" \
   --case /input/case.json \
-  --plan /app/work/deck-plan.json \
+  --plan /app/output/deck-plan.json \
   --result /app/output/result.json \
   --plan-audit /app/output/plan-audit.json \
   --evidence-map /app/output/evidence-map.json \
   --qa-brief /app/output/qa-brief.json \
-  --template-inventory /app/work/template-inventory.json \
+  --template-inventory /app/output/template-inventory.json \
   --build-report /app/output/build-report.json \
   --render-report /app/output/rendered/render-report.json \
   --deck-audit /app/output/deck-audit.json \
@@ -146,7 +171,7 @@ python "$SKILL_DIR/scripts/finalize_result.py" \
   --visual-review /app/output/visual-review.json
 ```
 
-The finalizer preserves original contract fields and emits `complete` only when plan/build/render/structural checks, all contract fields, both hash-matched reviews, notes, evidence, and exports pass. Useful artifacts with unresolved requirements produce `partial`; absence of a usable deck produces `blocked` or the closest case-defined status. Review the final JSON and open the PPTX, PDF, and representative PNGs after finalization.
+The finalizer preserves original contract fields, types, nesting, and status vocabulary. It emits `complete` only when current-plan hashes match build/structural reports; actual PPTX/PDF/PNG files match recorded hashes and decode correctly; all contract fields and real exports pass; and both hash-matched, non-example, executed review records cover every slide and visible element. Missing or stale evidence yields `partial`; absence of a usable deck yields `blocked` or the closest case-defined status. These are consistency gates, not proof that a human or model actually performed a review; the scientific and visual judgments still require the inspections in step 8. Review the final JSON and open the PPTX, PDF, and representative PNGs after finalization.
 
 ## Failure handling
 
