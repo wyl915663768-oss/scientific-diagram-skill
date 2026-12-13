@@ -60,9 +60,12 @@ If sources conflict, preserve both records and follow the stated source priority
 
 ### A. Apparatus, numbered process, material flow, or technical roadmap
 
-Translate the ledger into the explicit JSON interface in [references/specification.md](references/specification.md). Declare lanes/stages, nodes, component interfaces, numbered steps, directed edges, waypoints, legend entries, and sources. Use deliberate geometry: process direction is consistent, parallel branches occupy distinct paths, return loops are explicit, and the legend stays outside the mechanism.
+Translate the ledger into the explicit JSON interface in [references/specification.md](references/specification.md). Declare lanes/stages, nodes, component interfaces, numbered steps, directed edges, waypoints, legend entries, and sources. For an ordinary acyclic main graph, coordinates and return waypoints may be omitted and resolved deterministically. Keep explicit geometry for complex cycles, dense custom apparatus, or an existing required layout. Use `node.symbol` only for a source-supported apparatus class; do not infer a device from appearance. Process direction must be consistent, parallel branches must remain distinct, and the legend stays outside the mechanism.
 
 ```bash
+python3 "$SKILL_DIR/scripts/layout_route.py" \
+  --spec /app/work/route.draft.json --output /app/work/route.spec.json \
+  --report /app/output/layout-report.json
 python3 "$SKILL_DIR/scripts/audit_evidence.py" \
   --evidence /app/work/evidence.json --spec /app/work/route.spec.json \
   --output /app/output/evidence-audit.json
@@ -74,7 +77,7 @@ python3 "$SKILL_DIR/scripts/audit_route.py" \
   --manifest /app/output/route-manifest.json --output /app/output/route-audit.json
 ```
 
-The builder does not infer topology or scientific meaning. It preserves editable text, groups, paths, ports, layers, and source metadata. The independent route audit compares final SVG topology and step metadata with the specification; it does not replace source or visual inspection.
+The layout resolver and builder do not infer topology or scientific meaning. The resolver emits its coordinates and generated routes for reproducibility. The builder preserves editable text, apparatus glyphs, groups, paths, ports, layers, and source metadata. The independent route audit compares final SVG topology, symbols, interfaces, geometry, and step metadata with the specification; it does not replace source or visual inspection.
 
 ### B. New mechanism or relationship schematic
 
@@ -149,13 +152,25 @@ Read back the SVG, PNG, and PDF. Use `pdfinfo`/`pdffonts` when available and ren
 
 ## 6. Close the verification loop
 
-Run the delivery audit after updating `result.json`:
+After the source and rendered inspections, record `scientific-review.json` and `visual-review.json` using the hash-bound interfaces in [references/contracts.md](references/contracts.md). Synchronize the actual files and reports into `result.json`; do not manually transcribe hashes or upgrade an uninspected figure. The following example is for route A; substitute the actual build/edit/chart manifests and topology report for other routes.
 
 ```bash
+python3 "$SKILL_DIR/scripts/finalize_result.py" \
+  --case /input/case.json --result /app/output/result.json \
+  --evidence /app/work/evidence.json --spec /app/work/route.spec.json \
+  --editable-source /app/output/figure.svg \
+  --export-report /app/output/export-report.json \
+  --evidence-audit /app/output/evidence-audit.json \
+  --topology-audit /app/output/route-audit.json \
+  --manifest /app/output/route-manifest.json \
+  --scientific-review /app/work/scientific-review.json \
+  --visual-review /app/work/visual-review.json
 python3 "$SKILL_DIR/scripts/audit_delivery.py" \
   --case /input/case.json --result /app/output/result.json \
   --output /app/output/delivery-audit.json
 ```
+
+The finalizer is idempotent, rejects stale manifests/exports, preserves the original contract and `own16rubric`, and emits `partial` with actionable uncertainty until the latest scientific and visual reviews satisfy the completion gate.
 
 Separately compare every node, interface, connector, group, number, value, unit, and legend item in the latest PNG/PDF with the evidence ledger. XML/export audits cannot establish scientific correctness or readability.
 
@@ -172,7 +187,7 @@ Never patch only the bitmap or only `result.json`. Final claims must describe th
 
 ## 7. Final structured result and status
 
-Merge the common fields in [references/contracts.md](references/contracts.md) with the exact original contract. Include input identity, artifacts, sources, element/evidence mappings, data mappings, changes, actual checks, and machine-readable uncertainty.
+Use the common fields in [references/contracts.md](references/contracts.md) with the exact original contract. The finalizer synchronizes input identity, artifacts, sources, element/evidence mappings, data mappings, changes, actual checks, and machine-readable uncertainty; inspect any custom contract fields it cannot derive.
 
 - `complete`: every required artifact exists and was read back; all required scientific elements are source-bound; the latest render passed visual inspection; no material limitation remains.
 - `partial`: a usable figure exists but a required export, evidence item, or check remains limited.

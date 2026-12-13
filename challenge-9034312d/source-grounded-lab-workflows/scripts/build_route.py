@@ -20,6 +20,7 @@ NODE_SHAPES = {
     "terminal": "pill", "input": "pill", "output": "pill",
     "milestone": "rounded_rect", "note": "rect"
 }
+APPARATUS_SYMBOLS = {"reservoir", "pump", "reactor", "collector", "valve", "sensor", "heater", "filter"}
 EDGE_STYLES = {
     "material": {"color": "#0072B2", "dash": "", "marker": "filled", "label": "Material flow"},
     "energy": {"color": "#D55E00", "dash": "", "marker": "filled", "label": "Energy flow"},
@@ -91,6 +92,66 @@ def add_text(parent, element_id, text, x, y, size, family, anchor="middle", weig
             })
             tspan.text = line
     return item
+
+
+def draw_apparatus_symbol(parent, node):
+    """Draw a small editable apparatus glyph inside an existing equipment node."""
+    symbol = node["symbol"]
+    x, y, w, h = (node[key] for key in ("x", "y", "width", "height"))
+    ix, iy, iw, ih = x + 13, y + 12, w - 26, h - 52
+    group = ET.SubElement(parent, tag("g"), {
+        "id": f"node-{node['id']}-symbol", "data-symbol": symbol,
+        "data-source-ids": " ".join(node["source_ids"])
+    })
+
+    def part(name, element_id, **attrs):
+        base = {"id": f"node-{node['id']}-symbol-{element_id}", "fill": "none",
+                "stroke": "#40556B", "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round"}
+        base.update(attrs)
+        return ET.SubElement(group, tag(name), base)
+
+    cx, cy = ix + iw / 2, iy + ih / 2
+    if symbol == "reservoir":
+        part("path", "vessel", d=f"M {fmt(ix+iw*.2)} {fmt(iy+5)} L {fmt(ix+iw*.2)} {fmt(iy+ih-12)} Q {fmt(ix+iw*.2)} {fmt(iy+ih)} {fmt(cx)} {fmt(iy+ih)} Q {fmt(ix+iw*.8)} {fmt(iy+ih)} {fmt(ix+iw*.8)} {fmt(iy+ih-12)} L {fmt(ix+iw*.8)} {fmt(iy+5)}")
+        part("ellipse", "rim", cx=fmt(cx), cy=fmt(iy+5), rx=fmt(iw*.3), ry="5", fill="#F2F6FA")
+        part("path", "liquid", d=f"M {fmt(ix+iw*.24)} {fmt(cy)} Q {fmt(cx)} {fmt(cy-5)} {fmt(ix+iw*.76)} {fmt(cy)}", stroke="#0072B2")
+    elif symbol == "pump":
+        radius = min(iw, ih) * .34
+        part("circle", "casing", cx=fmt(cx), cy=fmt(cy), r=fmt(radius), fill="#F2F6FA")
+        part("path", "impeller", d=f"M {fmt(cx-radius*.45)} {fmt(cy-radius*.55)} L {fmt(cx+radius*.55)} {fmt(cy)} L {fmt(cx-radius*.45)} {fmt(cy+radius*.55)} Z", fill="#D9EAF4")
+        part("path", "base", d=f"M {fmt(cx-radius*.7)} {fmt(cy+radius+7)} L {fmt(cx+radius*.7)} {fmt(cy+radius+7)}")
+    elif symbol == "reactor":
+        part("path", "vessel", d=f"M {fmt(ix+iw*.22)} {fmt(iy+9)} L {fmt(ix+iw*.22)} {fmt(iy+ih-15)} Q {fmt(ix+iw*.22)} {fmt(iy+ih)} {fmt(cx)} {fmt(iy+ih)} Q {fmt(ix+iw*.78)} {fmt(iy+ih)} {fmt(ix+iw*.78)} {fmt(iy+ih-15)} L {fmt(ix+iw*.78)} {fmt(iy+9)} Z", fill="#F2F6FA")
+        part("path", "agitator", d=f"M {fmt(cx)} {fmt(iy)} L {fmt(cx)} {fmt(iy+ih*.68)} M {fmt(cx-iw*.14)} {fmt(iy+ih*.55)} L {fmt(cx+iw*.14)} {fmt(iy+ih*.72)} M {fmt(cx+iw*.14)} {fmt(iy+ih*.55)} L {fmt(cx-iw*.14)} {fmt(iy+ih*.72)}")
+        part("path", "lid", d=f"M {fmt(ix+iw*.18)} {fmt(iy+9)} L {fmt(ix+iw*.82)} {fmt(iy+9)}")
+    elif symbol == "collector":
+        part("path", "neck", d=f"M {fmt(cx-iw*.1)} {fmt(iy)} L {fmt(cx-iw*.1)} {fmt(iy+ih*.25)} L {fmt(cx-iw*.28)} {fmt(iy+ih*.48)}")
+        part("path", "body", d=f"M {fmt(cx+iw*.1)} {fmt(iy)} L {fmt(cx+iw*.1)} {fmt(iy+ih*.25)} L {fmt(cx+iw*.28)} {fmt(iy+ih*.48)} L {fmt(cx+iw*.28)} {fmt(iy+ih-8)} Q {fmt(cx+iw*.28)} {fmt(iy+ih)} {fmt(cx)} {fmt(iy+ih)} Q {fmt(cx-iw*.28)} {fmt(iy+ih)} {fmt(cx-iw*.28)} {fmt(iy+ih-8)} L {fmt(cx-iw*.28)} {fmt(iy+ih*.48)}", fill="#F2F6FA")
+        part("path", "liquid", d=f"M {fmt(cx-iw*.25)} {fmt(iy+ih*.7)} L {fmt(cx+iw*.25)} {fmt(iy+ih*.7)}", stroke="#0072B2")
+    elif symbol == "valve":
+        part("path", "left-seat", d=f"M {fmt(ix+iw*.12)} {fmt(cy-ih*.25)} L {fmt(ix+iw*.12)} {fmt(cy+ih*.25)} L {fmt(cx)} {fmt(cy)} Z", fill="#F2F6FA")
+        part("path", "right-seat", d=f"M {fmt(ix+iw*.88)} {fmt(cy-ih*.25)} L {fmt(ix+iw*.88)} {fmt(cy+ih*.25)} L {fmt(cx)} {fmt(cy)} Z", fill="#F2F6FA")
+        part("path", "stem", d=f"M {fmt(cx)} {fmt(cy)} L {fmt(cx)} {fmt(iy+ih*.12)} M {fmt(cx-iw*.12)} {fmt(iy+ih*.12)} L {fmt(cx+iw*.12)} {fmt(iy+ih*.12)}")
+    elif symbol == "sensor":
+        radius = min(iw, ih) * .32
+        part("circle", "gauge", cx=fmt(cx), cy=fmt(cy), r=fmt(radius), fill="#F2F6FA")
+        part("path", "needle", d=f"M {fmt(cx)} {fmt(cy)} L {fmt(cx+radius*.45)} {fmt(cy-radius*.55)}")
+        part("path", "scale", d=f"M {fmt(cx-radius*.65)} {fmt(cy-radius*.35)} L {fmt(cx-radius*.45)} {fmt(cy-radius*.15)} M {fmt(cx+radius*.65)} {fmt(cy-radius*.35)} L {fmt(cx+radius*.45)} {fmt(cy-radius*.15)}")
+        part("path", "signal", d=f"M {fmt(cx)} {fmt(iy)} L {fmt(cx)} {fmt(cy-radius)}", stroke="#7A5195")
+    elif symbol == "heater":
+        part("rect", "housing", x=fmt(ix+iw*.15), y=fmt(iy+ih*.12), width=fmt(iw*.7), height=fmt(ih*.76), rx="6", fill="#F2F6FA")
+        points = []
+        for index in range(7):
+            points.append((ix+iw*(.25+.5*index/6), cy + (ih*.16 if index % 2 else -ih*.16)))
+        part("path", "coil", d="M " + " L ".join(f"{fmt(px)} {fmt(py)}" for px, py in points), stroke="#D55E00")
+        for index, offset in enumerate((-.18, 0, .18)):
+            part("path", f"heat-{index}", d=f"M {fmt(cx+iw*offset)} {fmt(iy+ih*.28)} Q {fmt(cx+iw*(offset+.05))} {fmt(iy+ih*.18)} {fmt(cx+iw*offset)} {fmt(iy+ih*.08)}", stroke="#D55E00")
+    elif symbol == "filter":
+        part("rect", "housing", x=fmt(ix+iw*.2), y=fmt(iy+ih*.1), width=fmt(iw*.6), height=fmt(ih*.8), rx="8", fill="#F2F6FA")
+        for index in range(4):
+            offset = (index - 1.5) * iw * .12
+            part("path", f"mesh-{index}", d=f"M {fmt(cx+offset-iw*.12)} {fmt(iy+ih*.75)} L {fmt(cx+offset+iw*.12)} {fmt(iy+ih*.25)}")
+    return group
 
 
 def char_weight(char):
@@ -278,6 +339,12 @@ def validate(spec):
         if kind not in NODE_SHAPES:
             raise ValueError(f"node {node['id']} has unsupported kind {kind!r}")
         node["kind"] = kind
+        symbol = node.get("symbol")
+        if symbol is not None:
+            if kind != "equipment":
+                raise ValueError(f"node {node['id']} apparatus symbols require kind equipment")
+            if symbol not in APPARATUS_SYMBOLS:
+                raise ValueError(f"node {node['id']} has unsupported apparatus symbol {symbol!r}")
         if not isinstance(node.get("label"), str) or not node["label"]:
             raise ValueError(f"node {node['id']} needs a nonempty label")
         source_list(node, f"node {node['id']}", source_ids)
@@ -523,12 +590,17 @@ def build(spec):
         else:
             radius = h / 2 if shape == "pill" else (10 if shape == "rounded_rect" else 2)
             ET.SubElement(item, tag("rect"), {**shape_attrs, "x": fmt(x), "y": fmt(y), "width": fmt(w), "height": fmt(h), "rx": fmt(radius)})
+        if node.get("symbol"):
+            draw_apparatus_symbol(item, node)
         font_size = number(node.get("font_size", size), f"node {node['id']} font_size", positive=True)
+        if node.get("symbol"):
+            font_size = min(font_size, 16)
         max_units = max(4.0, (w - 26) / (font_size * 0.56))
         lines = wrap_label(node["label"], max_units)
-        if len(lines) * font_size * 1.18 > h - 14:
-            warnings.append(f"node {node['id']} label may exceed node height")
-        add_text(item, f"node-{node['id']}-label", "\n".join(lines), x + w / 2, y + h / 2 + font_size * 0.32,
+        if len(lines) * font_size * 1.18 > h - 14 or (node.get("symbol") and len(lines) > 2):
+            warnings.append(f"node {node['id']} label may exceed its available label area")
+        label_y = y + h - (31 if node.get("detail") and node.get("symbol") else 19) if node.get("symbol") else y + h / 2 + font_size * 0.32
+        add_text(item, f"node-{node['id']}-label", "\n".join(lines), x + w / 2, label_y,
                  font_size, family, color=str(node.get("text_color", "#182230")), weight="600",
                  source_ids=node["source_ids"])
         if node.get("step_number") is not None:
@@ -563,7 +635,7 @@ def build(spec):
             port_records.append({"id": full_id, "side": port["side"], "offset": port.get("offset", 0.5),
                                  "source_ids": port["source_ids"]})
         entity_records.append({"id": node["id"], "label": node["label"], "kind": node["kind"],
-                               "step_number": node.get("step_number"), "lane": node.get("lane"),
+                               "symbol": node.get("symbol"), "step_number": node.get("step_number"), "lane": node.get("lane"),
                                "geometry": {key: node[key] for key in ("x", "y", "width", "height")},
                                "source_ids": node["source_ids"], "ports": port_records})
 

@@ -15,6 +15,13 @@ DIRECTED = {"material", "energy", "signal", "dependency", "waste", "recycle"}
 NODE_SHAPES = {"equipment": "rounded_rect", "step": "rect", "decision": "diamond",
                "terminal": "pill", "input": "pill", "output": "pill",
                "milestone": "rounded_rect", "note": "rect"}
+SYMBOL_PARTS = {
+    "reservoir": ["vessel", "rim", "liquid"], "pump": ["casing", "impeller", "base"],
+    "reactor": ["vessel", "agitator", "lid"], "collector": ["neck", "body", "liquid"],
+    "valve": ["left-seat", "right-seat", "stem"], "sensor": ["gauge", "needle", "scale", "signal"],
+    "heater": ["housing", "coil", "heat-0", "heat-1", "heat-2"],
+    "filter": ["housing", "mesh-0", "mesh-1", "mesh-2", "mesh-3"]
+}
 DEFAULT_COLORS = {"material": "#0072B2", "energy": "#D55E00", "signal": "#7A5195",
                   "assembly": "#3F4A56", "dependency": "#666666", "waste": "#8C564B", "recycle": "#008B8B"}
 
@@ -207,6 +214,17 @@ def main():
                     errors.append(f"node {node_id} {name} mismatch: {element.get(name)!r} != {expected!r}")
             if not set(element.get("data-source-ids", "").split()) <= spec_sources:
                 errors.append(f"node {node_id} uses undeclared sources")
+            symbol_group = elements.get(f"node-{node_id}-symbol")
+            if node.get("symbol"):
+                if symbol_group is None or symbol_group.get("data-symbol") != node["symbol"]:
+                    errors.append(f"node {node_id} apparatus symbol group is missing or mismatched")
+                else:
+                    for part in SYMBOL_PARTS[node["symbol"]]:
+                        primitive = elements.get(f"node-{node_id}-symbol-{part}")
+                        if primitive is None or local_name(primitive.tag) not in {"path", "rect", "circle", "ellipse", "polygon", "line", "polyline"}:
+                            errors.append(f"node {node_id} symbol {node['symbol']} lacks editable primitive {part}")
+            elif symbol_group is not None:
+                errors.append(f"node {node_id} has an undeclared apparatus symbol")
             label = elements.get(f"node-{node_id}-label")
             if label is None or normalized_text(label) != "".join(str(node["label"]).split()):
                 errors.append(f"node {node_id} visible label differs from specification")

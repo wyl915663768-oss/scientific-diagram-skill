@@ -77,7 +77,7 @@ Create one case-specific `/app/work/evidence.json`. Arrays and nulls are preferr
 }
 ```
 
-`interfaces` may be empty for mechanisms and charts. `from_interface`/`to_interface` are null when the source identifies only entities or a side rather than a named port. Preserve exact source labels even when the display label is abbreviated; explain consequential abbreviations in a note or legend.
+`interfaces` may be empty for mechanisms and charts. `from_interface`/`to_interface` are null when the source identifies only entities or a side rather than a named port. Stable `element_id` values must be unique within each collection, including data mappings; duplicate IDs fail the evidence audit. Preserve exact source labels even when the display label is abbreviated; explain consequential abbreviations in a note or legend.
 
 ## Source extraction
 

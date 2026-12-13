@@ -83,7 +83,7 @@ Merge the original contract with this common shape rather than replacing it:
     "visual": {"status": "passed", "preview": "figure.png", "pdf_preview": "pdf-check.png"},
     "evidence": {"status": "passed", "report": "evidence-audit.json"},
     "topology": {"status": "passed", "report": "route-audit.json"},
-    "structural": {"status": "passed", "report": "delivery-audit.json"},
+    "structural": {"status": "external", "report": "delivery-audit.json"},
     "export": {"status": "passed", "report": "export-report.json"},
     "font": {"status": "not_checked", "detail": "pdffonts unavailable"},
     "color_space": {"status": "not_checked"}
@@ -129,6 +129,35 @@ Each limitation must be machine-readable and actionable:
 7. no unresolved material limitation.
 
 Otherwise use `partial`, `blocked`, or `failed` and explain the precise limit. Structural audits may pass for a partial result; this does not upgrade its status.
+
+## Automatic finalization and hash-bound reviews
+
+`finalize_result.py` derives artifact paths/hashes, sources, element mappings, data mappings, edit changes, and check states from actual files. It copies external specifications/evidence/reviews into the result directory, preserves the case contract and `own16rubric`, rejects stale manifests or export hashes, and is idempotent. Inspect custom fields whose contract semantics cannot be inferred. Use `--topology-not-applicable` only for chart/edit deliveries that have no route/schematic topology audit. The script never performs scientific or visual judgment.
+
+A scientific review binds its result to the exact resolved specification and editable SVG, and lists every verified entity, interface, relation, data mapping, lane/group, and scientific annotation:
+
+```json
+{
+  "status": "passed",
+  "method": "element-level comparison with cited source locations",
+  "spec_sha256": "actual resolved specification hash",
+  "svg_sha256": "actual final editable SVG hash",
+  "verified_elements": ["feed", "feed.outlet", "flow-1", "chart-series"]
+}
+```
+
+A visual review binds inspection to both final export hashes:
+
+```json
+{
+  "status": "passed",
+  "detail": "labels, ports, arrows, recycle path, legend and PDF raster inspected",
+  "png_sha256": "actual final PNG hash",
+  "pdf_sha256": "actual final PDF hash"
+}
+```
+
+Missing reviews, unverified elements/data mappings, unresolved evidence-ledger issues, stale review/audit hashes, failed audits, missing exports, and unresolved manual uncertainty produce `partial` with actionable entries. A report's machine status is not a substitute for these reviews. `checks.structural` remains `external` with a `delivery-audit.json` pointer because the independent structural verdict is produced after finalization; it is not represented as passed before that audit exists. Run `audit_delivery.py` after every finalization and rerun finalization after any artifact or specification change.
 
 ## GitHub metadata
 

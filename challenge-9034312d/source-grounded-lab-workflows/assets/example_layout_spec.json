@@ -1,0 +1,50 @@
+{
+  "schema_version": "1.1",
+  "title": "SYNTHETIC automatic apparatus layout — not an official case",
+  "description": "Geometry-free synthetic example for deterministic layout and editable apparatus symbols.",
+  "canvas": {"width": 1200, "height": 720, "background": "#ffffff"},
+  "font": {"family": "Arial, Helvetica, sans-serif", "size": 18},
+  "nodes": [
+    {
+      "id": "feed", "label": "Feed reservoir", "kind": "equipment", "symbol": "reservoir", "step_number": null, "source_ids": ["SYNTHETIC"],
+      "ports": [
+        {"id": "outlet", "side": "right", "offset": 0.5, "source_ids": ["SYNTHETIC"]},
+        {"id": "return", "side": "left", "offset": 0.5, "source_ids": ["SYNTHETIC"]}
+      ]
+    },
+    {
+      "id": "pump", "label": "Pump", "kind": "equipment", "symbol": "pump", "step_number": "1", "source_ids": ["SYNTHETIC"],
+      "ports": [
+        {"id": "inlet", "side": "left", "offset": 0.5, "source_ids": ["SYNTHETIC"]},
+        {"id": "outlet", "side": "right", "offset": 0.5, "source_ids": ["SYNTHETIC"]},
+        {"id": "control", "side": "bottom", "offset": 0.5, "source_ids": ["SYNTHETIC"]}
+      ]
+    },
+    {
+      "id": "controller", "label": "Controller", "kind": "equipment", "symbol": "sensor", "step_number": null, "source_ids": ["SYNTHETIC"],
+      "ports": [{"id": "signal", "side": "top", "offset": 0.5, "source_ids": ["SYNTHETIC"]}]
+    },
+    {
+      "id": "reactor", "label": "Reactor", "kind": "equipment", "symbol": "reactor", "step_number": "2", "source_ids": ["SYNTHETIC"],
+      "ports": [
+        {"id": "inlet", "side": "left", "offset": 0.5, "source_ids": ["SYNTHETIC"]},
+        {"id": "product", "side": "right", "offset": 0.5, "source_ids": ["SYNTHETIC"]},
+        {"id": "recycle", "side": "bottom", "offset": 0.5, "source_ids": ["SYNTHETIC"]}
+      ]
+    },
+    {
+      "id": "collector", "label": "Collector", "kind": "equipment", "symbol": "collector", "step_number": "3", "source_ids": ["SYNTHETIC"],
+      "ports": [{"id": "inlet", "side": "left", "offset": 0.5, "source_ids": ["SYNTHETIC"]}]
+    }
+  ],
+  "edges": [
+    {"id": "assembly-1", "from": "feed", "from_port": "outlet", "to": "pump", "to_port": "inlet", "kind": "assembly", "direction": "none", "source_ids": ["SYNTHETIC"]},
+    {"id": "flow-1", "from": "pump", "from_port": "outlet", "to": "reactor", "to_port": "inlet", "kind": "material", "direction": "forward", "source_ids": ["SYNTHETIC"]},
+    {"id": "flow-2", "from": "reactor", "from_port": "product", "to": "collector", "to_port": "inlet", "kind": "material", "direction": "forward", "source_ids": ["SYNTHETIC"]},
+    {"id": "control-1", "from": "controller", "from_port": "signal", "to": "pump", "to_port": "control", "kind": "signal", "direction": "forward", "source_ids": ["SYNTHETIC"]},
+    {"id": "recycle-1", "from": "reactor", "from_port": "recycle", "to": "feed", "to_port": "return", "kind": "recycle", "direction": "forward", "source_ids": ["SYNTHETIC"]}
+  ],
+  "sources": [
+    {"id": "SYNTHETIC", "path": "example_source.md", "version": "1.0", "locator": "Bundled synthetic apparatus source"}
+  ]
+}

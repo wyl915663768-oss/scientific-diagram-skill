@@ -2,7 +2,7 @@
 
 ## 1. Apparatus and technical-route specification
 
-`build_route.py` accepts explicit SVG user-unit geometry. It does not infer topology, scientific relations, or layout from prose. Run `audit_evidence.py` before building and `audit_route.py` afterward.
+`layout_route.py` can resolve missing geometry from the declared graph; `build_route.py` accepts the resulting explicit SVG user-unit geometry. Neither infers topology or scientific relations from prose. Run `audit_evidence.py` on the resolved specification before building and `audit_route.py` afterward.
 
 ```json
 {
@@ -23,8 +23,8 @@
   ],
   "nodes": [
     {
-      "id": "pump-1", "label": "Source-supported pump", "kind": "equipment",
-      "x": 90, "y": 210, "width": 180, "height": 82, "lane": "stage-1",
+      "id": "pump-1", "label": "Source-supported pump", "kind": "equipment", "symbol": "pump",
+      "x": 90, "y": 210, "width": 190, "height": 130, "lane": "stage-1",
       "step_number": null, "detail": "optional source-faithful condition",
       "ports": [
         {"id": "outlet", "label": "outlet", "side": "right", "offset": 0.5,
@@ -60,6 +60,12 @@
 }
 ```
 
+### Deterministic layout and apparatus symbols
+
+For nodes without `x`/`y`, the layout resolver assigns ranks only from declared non-recycle, non-assembly edges, places parallel nodes on separate rows, and preserves every explicit coordinate and dimension. It supports an acyclic main graph and simple exterior recycle routes. Lanes used by automatic placement require explicit geometry. Cyclic main graphs, insufficient space, or routes without a safe candidate fail with a request for explicit geometry. The resolved specification and `layout-report.json` record all generated coordinates and waypoints; rerun the complete evidence/build/export/audit chain from that resolved file.
+
+Optional `node.symbol` is limited to `equipment` and supports `reservoir`, `pump`, `reactor`, `collector`, `valve`, `sensor`, `heater`, and `filter`. Select a symbol only when the source identifies that equipment class. Symbols are grouped editable SVG primitives with `data-symbol`; unknown symbols fail. A symbol does not change node identity, interface semantics, source requirements, or connector geometry. Omit it for an unknown or source-specific device and retain the neutral equipment node.
+
 ### Node and lane rules
 
 Supported node kinds are `equipment`, `step`, `decision`, `terminal`, `input`, `output`, `milestone`, and `note`. All scientific nodes and lanes need nonempty `source_ids`. `node.lane` declares membership; the node geometry should lie inside that lane. Pure layout lanes still need evidence for the stage/subsystem they represent.
@@ -84,7 +90,7 @@ Supported kinds and default encodings:
 | `waste` | dotted brown, filled arrow | forward/both as evidenced |
 | `recycle` | teal dash-dot, filled arrow | forward/both; explicit waypoints required |
 
-`from_port`/`to_port` accept a declared port ID, a side, `auto`, or null. Named ports produce `data-from-interface`/`data-to-interface`. Use `waypoints: [[x, y], ...]` for bends, branches, and return loops. Self-loops and recycle edges require explicit waypoints. Zero-length segments, out-of-canvas geometry, and any segment passing through a node interior fail; approach the target boundary from outside rather than routing through its body.
+`from_port`/`to_port` accept a declared port ID, a side, `auto`, or null. Named ports produce `data-from-interface`/`data-to-interface`. Use `waypoints: [[x, y], ...]` for bends, branches, and return loops. Self-loops and recycle edges require explicit waypoints in the resolved builder input; `layout_route.py` may generate simple recycle routes before this stage. Zero-length segments, out-of-canvas geometry, and any segment passing through a node interior fail; approach the target boundary from outside rather than routing through its body.
 
 If `legend` is supplied, it must contain every used edge kind exactly once and no unused kind. If omitted, default labels are generated for exactly the used kinds. A custom `edge.color` must be consistent across all edges of that kind; the legend uses the actual color and the route audit compares both encodings. Reserve canvas space below/around the topology for the legend.
 

@@ -56,6 +56,7 @@ def main():
         if not isinstance(evidence, dict) or not isinstance(spec, dict):
             raise ValueError("evidence and specification roots must be objects")
         evidence_sources = indexed(evidence.get("sources"), "source_id", "sources", errors)
+        indexed(evidence.get("data_mappings", []), "element_id", "data mappings", errors)
         spec_sources = indexed(spec.get("sources"), "id", "specification sources", errors) if not spec.get("chart_type") else {}
         bases = [evidence_path.parent, spec_path.parent]
         resolved_sources = {}
@@ -220,7 +221,8 @@ def main():
                         warnings.append(message)
         report = {
             "status": "passed" if not errors else "failed", "errors": errors, "warnings": warnings,
-            "evidence": str(evidence_path), "specification": str(spec_path), "details": details,
+            "evidence": str(evidence_path), "evidence_sha256": sha256(evidence_path),
+            "specification": str(spec_path), "spec_sha256": sha256(spec_path), "details": details,
             "coverage": {"entities": len(used_entities), "relations": len(used_relations),
                          "interfaces": len(used_interfaces), "sources": len(evidence_sources)},
             "scope": "Checks ledger-to-specification identity and coverage; cited source meaning still requires scientific review."
