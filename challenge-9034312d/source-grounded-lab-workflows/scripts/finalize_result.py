@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 from init_result import contract_fields
+from svg_font import normalized_font_name
 
 
 def sha256(path):
@@ -163,6 +164,7 @@ def main():
             manifest_payloads.append(manifest)
         export_report = load_json(args.export_report, required=False)
         exports = []
+        export_inspections = {}
         export_failures = []
         constraints = evidence.get("constraints", {})
         declared_formats = constraints.get("formats", []) if isinstance(constraints, dict) else []
@@ -183,6 +185,7 @@ def main():
                     raise ValueError(f"export hash is stale: {path}")
                 retained = copy_into(path, base, f"figure.{fmt}", protected=result_path)
                 exports.append({"format": fmt, **artifact_record(retained, base), "renderer": item.get("renderer")})
+                export_inspections[fmt] = item.get("inspection", {}) if isinstance(item.get("inspection", {}), dict) else {}
             if export_report.get("status") != "complete" and not export_report.get("exports"):
                 export_failures.append({"format": "all", "detail": export_report.get("error", "export did not complete")})
             manifests.append(copy_into(Path(args.export_report), base, Path(args.export_report).name, protected=result_path))
@@ -192,7 +195,9 @@ def main():
         failed_formats = {item["format"] for item in export_failures}
         for fmt in sorted(required_formats - successful_formats - failed_formats):
             export_failures.append({"format": fmt, "detail": f"required {fmt.upper()} export is absent from the export report"})
-        export_passed = bool(exports) and required_formats <= successful_formats and not export_failures and bool(export_report) and export_report.get("status") == "complete"
+        export_passed = ((not required_formats and not export_report) or
+                         (bool(exports) and required_formats <= successful_formats and not export_failures and
+                          bool(export_report) and export_report.get("status") == "complete"))
         evidence_audit = load_json(args.evidence_audit, required=False)
         topology_audit = load_json(args.topology_audit, required=False)
         if args.topology_not_applicable and args.topology_audit:
@@ -336,14 +341,15 @@ def main():
             "scientific": {"status": scientific.get("status", "not_checked"), "method": scientific.get("method"),
                            "report": artifacts.get("scientific_review_report")},
             "visual": {"status": visual.get("status", "not_checked"), "detail": visual.get("detail"),
-                       "report": artifacts.get("visual_review_report")},
+                       "svg_sha256": visual.get("svg_sha256"), "report": artifacts.get("visual_review_report")},
             "evidence": {"status": evidence_audit.get("status", "not_checked") if evidence_audit else "not_checked",
                          "report": artifacts.get("evidence_report")},
             "topology": {"status": "not_applicable" if args.topology_not_applicable else (topology_audit.get("status", "not_checked") if topology_audit else "not_checked"),
                          "report": artifacts.get("topology_report")},
             "structural": {"status": "external", "report": "delivery-audit.json",
                            "detail": "Independent structural verdict is produced after finalization"},
-            "export": {"status": "passed" if export_passed else (export_report.get("status", "not_checked") if export_report else "not_checked"),
+            "export": {"status": ("not_applicable" if not required_formats and not export_report else
+                                   "passed" if export_passed else (export_report.get("status", "not_checked") if export_report else "not_checked")),
                        "report": relative_path(Path(args.export_report).resolve(), base) if export_report else None,
                        "required_formats": sorted(required_formats)}
         })
@@ -363,8 +369,83 @@ def main():
         def limit(kind, detail, resolution):
             automatic.append({"kind": kind, "element_ids": [], "detail": detail, "impact": "completion status remains partial",
                               "resolution": resolution, "origin": "finalize_result"})
-        if not exports:
-            limit("capability_failure", "No complete PNG/PDF exports are recorded", "Run export_svg.py with the required formats")
+        quality_checks = {
+            "font": {"status": "not_applicable", "required": False},
+            "resolution": {"status": "not_applicable", "required": False},
+            "color_space": {"status": "not_applicable", "required": False}
+        }
+        requested_dpi = constraints.get("dpi", constraints.get("resolution_dpi")) if isinstance(constraints, dict) else None
+        if requested_dpi is not None:
+            quality_checks["resolution"] = {"status": "not_checked", "required": True, "requested_dpi": requested_dpi}
+            if "png" not in required_formats:
+                quality_checks["resolution"]["status"] = "not_applicable"
+            else:
+                try:
+                    dpi_matches = abs(float(export_report.get("requested_dpi")) - float(requested_dpi)) <= 1e-6
+                except (TypeError, ValueError, AttributeError):
+                    dpi_matches = False
+                png_inspection = export_inspections.get("png", {})
+                if dpi_matches and png_inspection.get("dimension_matches_requested_dpi") is True:
+                    quality_checks["resolution"].update({"status": "passed", "inspection": png_inspection})
+                else:
+                    limit("capability_failure", f"Requested {requested_dpi} DPI is not verified by the current PNG export",
+                          "Export at the requested DPI and require export_svg.py dimension_matches_requested_dpi=true")
+        requested_font = constraints.get("font") if isinstance(constraints, dict) else None
+        if requested_font:
+            actual_fonts = set()
+            embedding_values = []
+            for fmt, inspection in export_inspections.items():
+                for record in inspection.get("fonts", []):
+                    if isinstance(record, dict) and record.get("name"):
+                        actual_fonts.add(str(record["name"]))
+                if inspection.get("all_fonts_embedded") is not None:
+                    embedding_values.append(bool(inspection["all_fonts_embedded"]))
+                if inspection.get("embedded") is not None:
+                    embedding_values.append(bool(inspection["embedded"]))
+                inspected_fonts = inspection.get("actual_fonts", [])
+                if isinstance(inspected_fonts, str):
+                    inspected_fonts = [inspected_fonts]
+                for name in inspected_fonts if isinstance(inspected_fonts, list) else []:
+                    actual_fonts.add(str(name))
+            for manifest in manifest_payloads:
+                font_record = manifest.get("font", {})
+                if isinstance(font_record, dict) and font_record.get("resolved_family"):
+                    actual_fonts.add(str(font_record["resolved_family"]))
+            visual_font = visual.get("font", {}) if isinstance(visual.get("font", {}), dict) else {}
+            visual_actual = visual_font.get("actual", visual.get("actual_fonts", []))
+            if isinstance(visual_actual, str):
+                visual_actual = [visual_actual]
+            for name in visual_actual if isinstance(visual_actual, list) else []:
+                actual_fonts.add(str(name))
+            font_check = {"required": True, "requested": requested_font,
+                          "actual": sorted(actual_fonts), "embedding_values": embedding_values}
+            if actual_fonts and any(normalized_font_name(requested_font) == normalized_font_name(name) for name in actual_fonts):
+                font_check["status"] = "passed" if all(embedding_values or [True]) else "not_checked"
+            elif actual_fonts and visual.get("font_substitution_accepted") is True:
+                font_check["status"] = "passed_with_fallback"
+                font_check["fallback_accepted_by_visual_review"] = True
+            else:
+                font_check["status"] = "not_checked"
+            if "pdf" in required_formats and (not embedding_values or not all(embedding_values)):
+                font_check["status"] = "not_checked"
+            quality_checks["font"] = font_check
+            if font_check["status"] == "not_checked":
+                limit("capability_failure", f"Requested font {requested_font} or PDF font embedding is not verified; actual={sorted(actual_fonts)}",
+                      "Inspect actual exported fonts; use the requested font or record an explicit visual-review font_substitution_accepted decision with embedded fallback fonts")
+        requested_color_space = constraints.get("color_space") if isinstance(constraints, dict) else None
+        if requested_color_space:
+            color_review = visual.get("color_space", {}) if isinstance(visual.get("color_space", {}), dict) else {}
+            color_matches = (color_review.get("status") == "passed" and
+                             str(color_review.get("actual", "")).casefold() == str(requested_color_space).casefold())
+            quality_checks["color_space"] = {"required": True, "requested": requested_color_space,
+                                             "actual": color_review.get("actual"),
+                                             "status": "passed" if color_matches else "not_checked"}
+            if not color_matches:
+                limit("capability_failure", f"Requested color space {requested_color_space} is not verified",
+                      "Run an actual color-space inspection and record it in the current visual review")
+        checks.update(quality_checks)
+        if not exports and required_formats:
+            limit("capability_failure", "No complete required PNG/PDF exports are recorded", "Run export_svg.py with the required formats")
         for failure in export_failures:
             limit("capability_failure", f"{str(failure['format']).upper()} export did not complete: {failure['detail']}",
                   "Resolve the reported renderer/export failure, rerun export, and inspect the new file")
@@ -408,8 +489,11 @@ def main():
                 elif visual.get(f"{fmt}_sha256") != export["sha256"]:
                     limit("visual_check", f"Visual review is not bound to the current {fmt.upper()} hash",
                           f"Inspect the current {fmt.upper()} and record {fmt}_sha256")
+            if not required_formats and visual.get("svg_sha256") != source_hash:
+                limit("visual_check", "SVG-only visual review is not bound to the current editable SVG hash",
+                      "Inspect the current rendered SVG and record svg_sha256")
         unresolved = [item for item in manual_uncertainty if not item.get("resolved")]
-        can_complete = not automatic and not unresolved and exports and source_path.is_file()
+        can_complete = not automatic and not unresolved and source_path.is_file() and (bool(exports) or not required_formats)
         status = args.outcome
         if status == "auto":
             status = "complete" if can_complete else "partial"

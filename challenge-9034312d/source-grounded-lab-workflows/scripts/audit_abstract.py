@@ -4,11 +4,15 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+from chart_audit import audit_chart
+from svg_font import text_font_sizes
 
 SVG = "http://www.w3.org/2000/svg"
 ROLES = {"problem", "method", "results", "conclusion"}
@@ -52,64 +56,6 @@ def compare_sources(element_id, expected, actual, errors):
         errors.append(f"{element_id} source_ids differ between evidence and abstract specification")
 
 
-def audit_chart(panel, child_spec, child_manifest, mappings, evidence_sources, source_base, errors):
-    mapping_id = panel.get("data_element_id")
-    mapping = mappings.get(mapping_id)
-    if mapping is None:
-        errors.append(f"chart panel {panel['id']} lacks evidence data_mapping {mapping_id}")
-        return
-    compare_sources(mapping_id, mapping.get("source_ids"), child_manifest.get("source_ids"), errors)
-    expected_fields = {key: child_spec.get(key) for key in ("x", "y", "category") if child_spec.get(key)}
-    if mapping.get("fields") != expected_fields:
-        errors.append(f"data mapping {mapping_id} fields differ from chart specification")
-    actual_mapping = child_manifest.get("mapping", {})
-    if any(actual_mapping.get(key) != value for key, value in expected_fields.items()):
-        errors.append(f"data mapping {mapping_id} fields differ from chart manifest")
-    transform = normalize_text(mapping.get("transform", "none")).lower()
-    actual_transform = normalize_text(child_manifest.get("transform", "")).lower()
-    if transform in {"", "none"}:
-        if not actual_transform.startswith("none"):
-            errors.append(f"data mapping {mapping_id} declares no transform but chart used one")
-    elif transform != actual_transform:
-        errors.append(f"data mapping {mapping_id} transform differs from chart manifest")
-    units = mapping.get("units", {})
-    if units and not isinstance(units, dict):
-        errors.append(f"data mapping {mapping_id} units must be an object")
-        units = {}
-    if mapping.get("unit") and "y" not in units:
-        units = dict(units, y=mapping["unit"])
-    declared_units = child_spec.get("units", {})
-    for axis_name, unit in units.items():
-        if axis_name not in {"x", "y"} or not isinstance(unit, str) or not unit.strip():
-            errors.append(f"data mapping {mapping_id} has an invalid axis unit")
-            continue
-        if axis_name in declared_units and declared_units[axis_name] != unit:
-            errors.append(f"data mapping {mapping_id} {axis_name}-unit differs from chart specification")
-        label = child_spec.get(f"{axis_name}_label", child_spec.get(axis_name, ""))
-        if unit not in str(label):
-            errors.append(f"chart {axis_name}-axis label omits source unit {unit}")
-    expected_channel = mapping.get("visual_channel")
-    default_channel = "length" if child_spec.get("chart_type") == "bar" else "position"
-    if expected_channel and expected_channel != default_channel:
-        errors.append(f"data mapping {mapping_id} visual_channel {expected_channel} is not the implemented {default_channel} encoding")
-    categories = child_manifest.get("categories", [])
-    if len(categories) > 1:
-        channel = "hatch" if child_spec.get("chart_type") == "bar" else "marker"
-        noncolor = [item.get(channel, "") for item in categories]
-        if len(noncolor) != len(set(noncolor)):
-            errors.append(f"chart categories rely on color without unique {channel} encodings")
-    if "categories" in mapping and mapping["categories"] != categories:
-        errors.append(f"data mapping {mapping_id} category/color/noncolor mapping differs from chart manifest")
-    data_path = resolve(child_manifest.get("data", ""), Path(child_manifest.get("specification", ".")).parent)
-    if not data_path.is_file() or sha256(data_path) != child_manifest.get("data_sha256"):
-        errors.append(f"chart data file/hash is stale for panel {panel['id']}")
-    else:
-        declared_paths = {resolve(evidence_sources[source_id]["path"], source_base)
-                          for source_id in child_manifest.get("source_ids", []) if source_id in evidence_sources}
-        if declared_paths and data_path not in declared_paths:
-            errors.append(f"chart data file is not the declared evidence source for panel {panel['id']}")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--spec", required=True)
@@ -148,6 +94,17 @@ def main():
         if len(all_xml_ids) != len(set(all_xml_ids)):
             errors.append("composed SVG contains duplicate XML IDs")
         xml_by_id = {element.get("id"): element for element in root.iter() if element.get("id")}
+        minimum_root_font = float(spec.get("min_effective_font_size", 8))
+        typography_ids = (["abstract-title-text"] +
+                          [f"abstract-panel-{panel.get('id')}-{suffix}" for panel in spec.get("panels", []) for suffix in ("title", "order")])
+        for element_id in typography_ids:
+            element = xml_by_id.get(element_id)
+            try:
+                size = float(element.get("font-size", "nan")) if element is not None else float("nan")
+                if element is None or not math.isfinite(size) or size < minimum_root_font:
+                    errors.append(f"root typography {element_id} is missing or below the effective-font minimum")
+            except (TypeError, ValueError):
+                errors.append(f"root typography {element_id} has an invalid font size")
         panels = spec.get("panels", [])
         if len(panels) != 4 or {panel.get("role") for panel in panels} != ROLES:
             errors.append("abstract must contain problem, method, results, and conclusion panels")
@@ -179,6 +136,7 @@ def main():
                 continue
             if group.get("data-panel-role") != panel.get("role") or group.get("data-reading-order") != str(panel.get("reading_order")):
                 errors.append(f"composed SVG panel metadata differs for {panel_id}")
+            previous_claim_bottom = None
             for claim in panel.get("claims", []):
                 claim_id = claim.get("id")
                 expected_elements.add(claim_id)
@@ -194,8 +152,27 @@ def main():
                         errors.append(f"claim {claim_id} lacks a precise evidence locator")
                     compare_sources(claim_id, expected.get("source_ids"), claim.get("source_ids"), errors)
                 text_node = xml_by_id.get(f"abstract-claim-{claim_id}")
-                if text_node is None or normalize_text(" ".join(text_node.itertext())) != normalize_text(claim.get("text")):
+                if (text_node is None or
+                        re.sub(r"\s+", "", "".join(text_node.itertext())) != re.sub(r"\s+", "", str(claim.get("text", "")))):
                     errors.append(f"composed SVG claim text differs for {claim_id}")
+                if text_node is not None:
+                    try:
+                        baseline = float(text_node.get("y", "nan"))
+                        font_size = float(text_node.get("font-size", "nan"))
+                        bottom = baseline + sum(float(run.get("dy", "0")) for run in list(text_node)
+                                                if run.tag.rsplit("}", 1)[-1] == "tspan")
+                        if not all(math.isfinite(value) for value in (baseline, font_size, bottom)):
+                            errors.append(f"claim {claim_id} has nonfinite text geometry")
+                        elif font_size < float(spec.get("min_effective_font_size", 8)):
+                            errors.append(f"claim {claim_id} font size is below the abstract minimum")
+                        if all(math.isfinite(value) for value in (baseline, bottom)):
+                            if baseline < panel["y"] or bottom > panel["y"] + panel["height"] - 10:
+                                errors.append(f"claim {claim_id} extends outside panel {panel_id}")
+                            if previous_claim_bottom is not None and baseline < previous_claim_bottom + 8:
+                                errors.append(f"claim {claim_id} overlaps the preceding claim in panel {panel_id}")
+                            previous_claim_bottom = bottom
+                    except (TypeError, ValueError):
+                        errors.append(f"claim {claim_id} has invalid text geometry")
         for claim_id in set(claim_evidence) - seen_claims:
             errors.append(f"evidence claim {claim_id} is not displayed")
         for panel_id in set(panel_evidence) - {panel.get("id") for panel in panels}:
@@ -238,13 +215,11 @@ def main():
                 view_values = [float(item) for item in nested.get("viewBox", "").replace(",", " ").split()]
                 scale = min(float(nested.get("width")) / view_values[2], float(nested.get("height")) / view_values[3])
                 child_root = ET.parse(svg_component_path).getroot()
-                sizes = []
-                for element in child_root.iter():
-                    raw_size = element.get("font-size", "")
-                    match = re.match(r"^([0-9]+(?:\.[0-9]+)?)(?:px|pt)?$", raw_size.strip())
-                    if match:
-                        sizes.append(float(match.group(1)))
-                    sizes.extend(float(item) for item in re.findall(r"font-size:\s*([0-9]+(?:\.[0-9]+)?)(?:px|pt)?", element.get("style", "")))
+                try:
+                    sizes = [size for _, size in text_font_sizes(child_root)]
+                except ValueError as exc:
+                    errors.append(f"component {panel_id} effective font cannot be verified: {exc}")
+                    sizes = []
                 minimum = float(spec.get("min_effective_font_size", 8))
                 effective_minimum = min(sizes, default=minimum) * scale
                 if effective_minimum < minimum:
@@ -270,13 +245,17 @@ def main():
                     errors.append(f"component evidence-ledger hash mismatch for panel {panel_id}")
                 if audit.get("spec_sha256") != sha256(spec_component_path):
                     errors.append(f"component evidence-audit/specification hash mismatch for panel {panel_id}")
-            if component.get("kind") != "chart" and not any(item.get("svg_sha256") for item in audit_payloads):
+            if component.get("kind") == "chart":
+                if not any(item.get("audit_type") == "chart" and item.get("svg_sha256") for item in audit_payloads):
+                    errors.append(f"component {panel_id} lacks a passed independent chart audit")
+            elif not any(item.get("svg_sha256") for item in audit_payloads):
                 errors.append(f"component {panel_id} lacks a passed topology audit")
             details["components"].append({"panel_id": panel_id, "kind": component.get("kind"),
                                           "svg_sha256": component_hash, "audits": len(audit_payloads)})
             if component.get("kind") == "chart":
                 expected_elements.add(panel.get("data_element_id"))
-                audit_chart(panel, child_spec, child_manifest, mappings, evidence_sources, evidence_path.parent, errors)
+                audit_chart(panel, child_spec, child_manifest, mappings, evidence_sources, evidence_path.parent, errors,
+                            svg_path=svg_component_path)
                 details["data_mappings"].append({"element_id": panel.get("data_element_id"), "panel_id": panel_id})
             else:
                 for entity in child_manifest.get("entities", []):

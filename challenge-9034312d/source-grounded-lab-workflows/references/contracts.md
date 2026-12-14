@@ -134,7 +134,9 @@ Otherwise use `partial`, `blocked`, or `failed` and explain the precise limit. S
 
 ## Automatic finalization and hash-bound reviews
 
-`finalize_result.py` derives artifact paths/hashes, sources, element mappings, data mappings, edit changes, and check states from actual files. It copies external specifications/evidence/reviews into the result directory, preserves the case contract and `own16rubric`, rejects stale manifests or export hashes, and is idempotent. Required PNG/PDF formats are derived from `evidence.constraints.formats` and recorded in `checks.export.required_formats`; missing or failed required exports retain successful files but force a noncomplete status. Inspect custom fields whose contract semantics cannot be inferred. Use `--topology-not-applicable` only for chart/edit deliveries that have no route/schematic topology audit. For an edit manifest containing `operations_sha256`, include the actual operations file with `--extra-artifact edit_operations=/app/work/edits.json`; the complete delivery audit requires that hash to resolve to a declared current artifact. The script never performs scientific or visual judgment.
+`finalize_result.py` derives artifact paths/hashes, sources, element mappings, data mappings, edit changes, and check states from actual files. It copies external specifications/evidence/reviews into the result directory, preserves the case contract and `own16rubric`, rejects stale manifests or export hashes, and is idempotent. Required PNG/PDF formats are derived from `evidence.constraints.formats` and recorded in `checks.export.required_formats`; missing or failed required exports retain successful files but force a noncomplete status. With only `formats: ["svg"]`, the export check is `not_applicable`, the exports array may be empty, and the visual review must contain the current `svg_sha256`. Standalone and composed charts use `audit_chart.py` as the chart/topology audit. Use `--topology-not-applicable` only for source-preserving edit deliveries that have no route/schematic/chart topology audit. For an edit manifest containing `operations_sha256`, include the actual operations file with `--extra-artifact edit_operations=/app/work/edits.json`; the complete delivery audit requires that hash to resolve to a declared current artifact. The script never performs scientific or visual judgment.
+
+Explicit `constraints.width/height/font` are checked against the resolved specification by `audit_evidence.py`. `constraints.dpi` additionally requires matching PNG export dimensions; `constraints.font` requires actual exported/resolved font names and PDF embedding when PDF is required; `constraints.color_space` requires a current passed inspection. Font-family comparison is exact after removing PDF subset prefixes and standard weight suffixes, not substring matching. If the requested font is unavailable, the visual review must record actual fallback fonts and set `font_substitution_accepted: true`; fallback PDF fonts must be embedded. Unverified explicit constraints create actionable uncertainty and prevent `complete`. Unrequested optional properties are explicitly `not_applicable` and do not create new requirements. The delivery audit rereads string or object-form evidence-ledger artifacts, rederives required checks, verifies font names/DPI dimensions/color-space values, and permits fallback status only for a visually accepted font substitution.
 
 A scientific review binds its result to the exact resolved specification and editable SVG, and lists every verified entity, interface, relation, data mapping, lane/group, and scientific annotation:
 
@@ -154,10 +156,16 @@ A visual review binds inspection to both final export hashes:
 {
   "status": "passed",
   "detail": "labels, ports, arrows, recycle path, legend and PDF raster inspected",
+  "svg_sha256": "required for SVG-only delivery; optional additional binding otherwise",
   "png_sha256": "actual final PNG hash",
-  "pdf_sha256": "actual final PDF hash"
+  "pdf_sha256": "actual final PDF hash",
+  "font": {"requested": "Arial", "actual": ["LiberationSans"], "embedded": true},
+  "font_substitution_accepted": true,
+  "color_space": {"status": "passed", "actual": "RGB"}
 }
 ```
+
+Include font-substitution acceptance only after inspecting the actual fallback; include color-space status only after a real check. These optional example fields do not justify assuming an inspection occurred.
 
 Missing reviews, unverified elements/data mappings, unresolved evidence-ledger issues, stale review/audit hashes, failed audits, missing exports, and unresolved manual uncertainty produce `partial` with actionable entries. A report's machine status is not a substitute for these reviews. For a composed graphical abstract, the finalizer includes root panels/claims and every child element registered by the abstract manifest in this verification gate; the topology report is `abstract-audit.json`, and the visual review binds the latest composed PNG/PDF rather than child previews. `checks.structural` remains `external` with a `delivery-audit.json` pointer because the independent structural verdict is produced after finalization; it is not represented as passed before that audit exists. Run `audit_delivery.py` after every finalization and rerun finalization after any artifact or specification change.
 

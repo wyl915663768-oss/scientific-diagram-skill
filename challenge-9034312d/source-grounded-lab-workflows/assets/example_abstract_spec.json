@@ -39,7 +39,7 @@
       "component": {
         "kind": "chart", "svg": "results.svg", "manifest": "results-manifest.json",
         "spec": "example_chart_spec.json", "evidence": "example_chart_evidence.json",
-        "audits": ["results-evidence-audit.json"]
+        "audits": ["results-evidence-audit.json", "results-chart-audit.json"]
       }
     },
     {

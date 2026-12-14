@@ -67,6 +67,24 @@ def positive_number(value, label):
     return parsed
 
 
+def quantitative_domain(spec, key, values, label):
+    declared = spec.get(key)
+    if declared is None:
+        if not values:
+            raise ValueError(f"{label} has no values")
+        domain = [min(values), max(values)]
+    else:
+        if (not isinstance(declared, list) or len(declared) != 2 or
+                any(isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(item) for item in declared)):
+            raise ValueError(f"{key} must contain two finite numbers")
+        domain = [float(item) for item in declared]
+    if domain[1] <= domain[0]:
+        raise ValueError(f"{key} must be increasing; constant data need an explicit reviewed domain")
+    if any(value < domain[0] or value > domain[1] for value in values):
+        raise ValueError(f"{label} values extend outside {key}={domain}")
+    return domain
+
+
 def assert_distinct_paths(named_paths):
     resolved = [(name, Path(path).resolve()) for name, path in named_paths]
     for index, (first_name, first_path) in enumerate(resolved):
@@ -102,10 +120,17 @@ def main():
         chart_type = spec.get("chart_type")
         if chart_type not in {"bar", "line", "scatter"}:
             raise ValueError("chart_type must be bar, line, or scatter")
+        requested_transform = str(spec.get("transform", "none")).strip().lower()
+        if requested_transform not in {"", "none"}:
+            raise ValueError("source transformation was requested; plot only preserved row-level data or provide an explicit reviewed transformed dataset")
         x_field = spec["x"]
         y_field = spec["y"]
         category_field = spec.get("category")
-        required = {x_field, y_field} | ({category_field} if category_field else set())
+        color_field = spec.get("color_field")
+        size_field = spec.get("size_field")
+        if (color_field or size_field) and chart_type != "scatter":
+            raise ValueError("continuous color_field/size_field encoding is implemented for scatter charts only")
+        required = {x_field, y_field} | ({category_field} if category_field else set()) | ({color_field} if color_field else set()) | ({size_field} if size_field else set())
         missing_columns = sorted(required - set(rows[0]))
         if missing_columns:
             raise ValueError(f"missing data columns: {missing_columns}")
@@ -128,7 +153,12 @@ def main():
             category = str(row[category_field]).strip() if category_field else "__single__"
             if not category:
                 raise ValueError(f"row {index}: empty category")
-            prepared.append({"x": x_value, "y": finite(row[y_field], y_field, index), "category": category})
+            item = {"x": x_value, "y": finite(row[y_field], y_field, index), "category": category}
+            if color_field:
+                item["color_value"] = finite(row[color_field], color_field, index)
+            if size_field:
+                item["size_value"] = finite(row[size_field], size_field, index)
+            prepared.append(item)
         observed = list(dict.fromkeys(item["category"] for item in prepared))
         mappings = spec.get("categories")
         if mappings is not None:
@@ -171,10 +201,22 @@ def main():
         units = spec.get("units", {})
         if not isinstance(units, dict):
             raise ValueError("units must be an object with optional x/y entries")
-        for axis_name, label in (("x", spec.get("x_label", x_field)), ("y", spec.get("y_label", y_field))):
+        for axis_name, label, active in (
+                ("x", spec.get("x_label", x_field), True), ("y", spec.get("y_label", y_field), True),
+                ("color", spec.get("color_label", color_field), bool(color_field)),
+                ("size", spec.get("size_label", size_field), bool(size_field))):
             unit = units.get(axis_name)
-            if unit is not None and (not isinstance(unit, str) or not unit.strip() or unit not in str(label)):
-                raise ValueError(f"{axis_name}-axis unit must be nonempty and appear in its axis label")
+            if unit is not None and (not active or not isinstance(unit, str) or not unit.strip() or unit not in str(label)):
+                raise ValueError(f"{axis_name} unit must be nonempty, used by its encoding, and appear in its label")
+        if any(key not in {"x", "y", "color", "size"} for key in units):
+            raise ValueError("units supports only x, y, color, and size")
+        color_domain = quantitative_domain(spec, "color_domain", [item["color_value"] for item in prepared], color_field) if color_field else None
+        size_domain = quantitative_domain(spec, "size_domain", [item["size_value"] for item in prepared], size_field) if size_field else None
+        size_range = spec.get("size_range", [36, 360])
+        if (not isinstance(size_range, list) or len(size_range) != 2 or
+                any(isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(item) or item <= 0 for item in size_range) or
+                size_range[1] <= size_range[0]):
+            raise ValueError("size_range must contain two increasing positive marker areas")
 
         try:
             import matplotlib
@@ -226,11 +268,23 @@ def main():
                 mapping = mapping_by_value[category]
                 xs = [item["x"] for item in series]
                 ys = [item["y"] for item in series]
-                options = {"color": mapping.get("color", "#4477AA"), "label": mapping.get("label", category), "marker": mapping.get("marker", "o")}
+                options = {"label": mapping.get("label", category), "marker": mapping.get("marker", "o")}
                 if chart_type == "line":
-                    artist = axis.plot(xs, ys, linewidth=1.8, markersize=5, **options)[0]
+                    artist = axis.plot(xs, ys, linewidth=1.8, markersize=5,
+                                       color=mapping.get("color", "#4477AA"), **options)[0]
                 else:
-                    artist = axis.scatter(xs, ys, s=32, **options)
+                    if size_field:
+                        areas = [size_range[0] + (item["size_value"] - size_domain[0]) /
+                                 (size_domain[1] - size_domain[0]) * (size_range[1] - size_range[0]) for item in series]
+                    else:
+                        areas = 32
+                    if color_field:
+                        options.update({"c": [item["color_value"] for item in series],
+                                        "cmap": spec.get("color_map", "viridis"),
+                                        "norm": matplotlib.colors.Normalize(vmin=color_domain[0], vmax=color_domain[1])})
+                    else:
+                        options["color"] = mapping.get("color", "#4477AA")
+                    artist = axis.scatter(xs, ys, s=areas, **options)
                 series_artists.append((artist, category))
         for index, (artist, category) in enumerate(series_artists):
             if chart_type != "bar":
@@ -240,8 +294,29 @@ def main():
         axis.set_ylabel(spec.get("y_label", y_field))
         if spec.get("title") is not None:
             axis.set_title(str(spec["title"]))
+        category_legend = None
         if category_field or len(ordered) > 1:
-            axis.legend(frameon=False)
+            category_legend = axis.legend(frameon=False)
+        if color_field:
+            scalar_mappable = matplotlib.cm.ScalarMappable(
+                norm=matplotlib.colors.Normalize(vmin=color_domain[0], vmax=color_domain[1]),
+                cmap=spec.get("color_map", "viridis"))
+            colorbar = figure.colorbar(scalar_mappable, ax=axis, pad=0.02)
+            colorbar.set_label(spec.get("color_label", color_field))
+            colorbar.ax.set_gid("continuous-colorbar")
+        if size_field:
+            size_legend_values = [size_domain[0], (size_domain[0] + size_domain[1]) / 2, size_domain[1]]
+            size_handles = []
+            for index, value in enumerate(size_legend_values):
+                area = size_range[0] + (value - size_domain[0]) / (size_domain[1] - size_domain[0]) * (size_range[1] - size_range[0])
+                handle = axis.scatter([], [], s=area, facecolors="none", edgecolors="#555555",
+                                      marker="o", label=f"{value:.3g}")
+                handle.set_gid(f"size-legend-{index}")
+                size_handles.append(handle)
+            if category_legend is not None:
+                axis.add_artist(category_legend)
+            axis.legend(handles=size_handles, title=spec.get("size_label", size_field),
+                        loc="lower right", frameon=False)
         axis.spines[["top", "right"]].set_visible(False)
         figure.tight_layout()
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -257,6 +332,10 @@ def main():
         root.set("data-y-field", y_field)
         if category_field:
             root.set("data-category-field", category_field)
+        if color_field:
+            root.set("data-color-field", color_field)
+        if size_field:
+            root.set("data-size-field", size_field)
         for index, _ in enumerate(series_artists):
             for element in root.iter():
                 element_id = element.get("id", "")
@@ -274,8 +353,14 @@ def main():
             "data": str(data_path.resolve()), "data_sha256": sha256(data_raw),
             "output": str(output.resolve()), "output_sha256": sha256(output.read_bytes()),
             "row_count": len(prepared), "chart_type": chart_type,
-            "mapping": {"x": x_field, "y": y_field, "category": category_field, "x_type": x_type},
+            "mapping": {"x": x_field, "y": y_field, "category": category_field, "x_type": x_type,
+                        "color": color_field, "size": size_field},
             "units": units,
+            "visual_channels": (["length"] if chart_type == "bar" else ["position"]) + (["brightness"] if color_field else []) + (["area"] if size_field else []),
+            "quantitative_encodings": {
+                "color": {"field": color_field, "domain": color_domain, "scale": "linear", "color_map": spec.get("color_map", "viridis")} if color_field else None,
+                "size": {"field": size_field, "domain": size_domain, "scale": "linear", "marker_area_range": size_range} if size_field else None
+            },
             "noncolor_encoding": "hatch" if chart_type == "bar" and len(ordered) > 1 else ("marker" if len(ordered) > 1 else "not_applicable"),
             "categories": [mapping_by_value[value] for value in ordered],
             "source_ids": source_ids, "data_locator": spec.get("data_locator"),

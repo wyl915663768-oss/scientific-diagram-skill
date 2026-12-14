@@ -64,6 +64,7 @@ Create one case-specific `/app/work/evidence.json`. Arrays and nulls are preferr
       "unit": "source y unit (legacy shorthand)",
       "units": {"x": "source x unit", "y": "source y unit"},
       "visual_channel": "position for line/scatter; length for bar",
+      "visual_channels": ["optional ordered position/length, brightness, area records"],
       "categories": ["optional exact value/label/color/marker/hatch records"],
       "transform": "none unless explicitly requested"
     }
@@ -73,6 +74,7 @@ Create one case-specific `/app/work/evidence.json`. Arrays and nulls are preferr
     "height": null,
     "formats": ["svg", "png", "pdf"],
     "font": null,
+    "dpi": null,
     "color_space": null,
     "other": []
   },
@@ -122,7 +124,7 @@ Declare four panels with roles `problem`, `method`, `results`, and `conclusion` 
 - **Sign:** activation and inhibition are different relations. A downward expression change alone does not prove direct inhibition.
 - **Scope:** condition-specific relations retain their conditions and qualifiers when omission would mislead.
 - **Loops:** recycle or feedback must have an evidenced target and explicit return geometry. Do not infer a loop to balance a layout.
-- **Data:** display exact values and units. Record any explicitly requested transformation and retain original inputs. Map bars to length and lines/scatters to position only for their declared fields. Multi-series bars require distinct hatches and multi-series line/scatter charts require distinct markers; color alone is insufficient. If a task requires area or brightness encoding, declare the quantitative scale and legend explicitly and do not substitute an unscaled decorative glyph.
+- **Data:** display exact values and units. Record any explicitly requested transformation and retain original inputs. Map bars to length and lines/scatters to position for their declared fields. Multi-series bars require distinct hatches and multi-series line/scatter charts require distinct markers; color alone is insufficient. Scatter area/brightness encodings additionally require `fields.size`/`fields.color`, numeric units, increasing domains, linear scale records, `visual_channels`, and an area legend/colorbar; marker size is area, never radius. Unsupported transformations or decorative unscaled glyphs fail rather than substituting a plausible encoding.
 - **Scale:** node dimensions and connector lengths are schematic unless a quantitative mapping is declared and evidenced. A `scale_bar` annotation additionally requires value, unit, target, SVG length, and `geometry_mapping`; without that mapping, omit the scale bar and record the limitation rather than inventing one.
 - **Inference:** scientific judgment guides expression, not new facts. Mark unavoidable interpretations as inferred and expose them in the result.
 
@@ -139,7 +141,7 @@ Declare four panels with roles `problem`, `method`, `results`, and `conclusion` 
 
 ## Evidence-to-specification audit
 
-Run `audit_evidence.py` before building. It checks declared source identity/hash, entity and relation coverage, endpoints, direction, interfaces, containment membership, parallel endpoints, and chart mappings. Omitted required entities, relations, or interfaces fail; optional omissions remain visible as warnings and may carry an `exclusion_reason`. Chart `source_ids` must identify the exact source record for `spec.data`, not merely any declared source. An inferred displayed element requires an unresolved issue and a qualified/nonmaterial treatment; a resolved issue does not excuse a new inference. The audit cannot decide whether the interpretation is scientifically correct; that requires reading the cited source.
+Run `audit_evidence.py` before building. It checks declared source identity/hash, entity and relation coverage, endpoints, direction, interfaces, containment membership, parallel endpoints, chart mappings, and explicit canvas/font constraints. Omitted required entities, relations, or interfaces fail; optional omissions remain visible as warnings and may carry an `exclusion_reason`. Chart `source_ids` must identify the exact source record for `spec.data`, not merely any declared source. After plotting, `audit_chart.py` independently checks actual rows, units, transforms, channels, legend labels, and final hashes for both standalone and composed charts. An inferred displayed element requires an unresolved issue and a qualified/nonmaterial treatment; a resolved issue does not excuse a new inference. The audit cannot decide whether the interpretation is scientifically correct; that requires reading the cited source.
 
 Every displayed scientific node and edge must map to exactly one ledger item. Lane and group IDs are layout containers and need their own sources but need not duplicate an entity. Navigational annotations may lack evidence; scientific annotations may not.
 
@@ -167,8 +169,9 @@ Inspect the final-size PNG and a render of the exported PDF:
 - branch, merge, recycle, waste, and termination paths are unambiguous;
 - line/marker styles and colors match the legend exactly;
 - category count/order/colors/markers/hatches match source mappings and remain distinguishable in grayscale;
+- continuous colorbar domains and area-legend values match their fields, units, and normalization records;
 - nested component fonts remain readable after scaling; `min_effective_font_size` is a structural minimum, not a substitute for final-size inspection;
-- values, axis labels, units, conditions, scale bars, and panel labels match the task;
+- values, axis labels, units, conditions, scale bars, panel labels, canvas, effective resolution, and actual font/fallback match the task;
 - editing introduced no unsupported entity or accidental unrelated change.
 
 Record the preview filenames and actual inspection outcome. If image-capable inspection is unavailable, set visual checking to `not_performed`; do not claim overlap, font, or readability checks passed.

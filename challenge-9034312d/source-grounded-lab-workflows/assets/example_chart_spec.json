@@ -7,6 +7,7 @@
   "category": "group",
   "x_label": "Synthetic condition",
   "y_label": "Synthetic response (arbitrary unit)",
+  "units": {"y": "arbitrary unit"},
   "title": "SYNTHETIC chart interface example",
   "categories": [
     {"value": "control", "label": "Synthetic control", "color": "#4477AA", "marker": "o"},

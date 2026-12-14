@@ -13,6 +13,8 @@ import textwrap
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from svg_font import text_font_sizes
+
 SVG = "http://www.w3.org/2000/svg"
 XLINK = "http://www.w3.org/1999/xlink"
 INKSCAPE = "http://www.inkscape.org/namespaces/inkscape"
@@ -255,6 +257,11 @@ def build(spec, spec_path):
     title_size = number(font.get("title_size", 28), "font.title_size", True)
     panel_title_size = number(font.get("panel_title_size", 19), "font.panel_title_size", True)
     claim_size = number(font.get("claim_size", 15), "font.claim_size", True)
+    minimum_font = number(spec.get("min_effective_font_size", 8), "min_effective_font_size", True)
+    order_size = max(16.0, minimum_font)
+    for label, size in (("title", title_size), ("panel title", panel_title_size), ("claim", claim_size), ("reading-order badge", order_size)):
+        if size < minimum_font:
+            raise ValueError(f"{label} effective font size {size} is below required {minimum_font}")
     root = ET.Element(tag("svg"), {"width": fmt(width), "height": fmt(height),
                                    "viewBox": f"0 0 {fmt(width)} {fmt(height)}", "version": "1.1",
                                    "role": "img", "aria-labelledby": "abstract-title abstract-description",
@@ -267,7 +274,11 @@ def build(spec, spec_path):
                                             "width": fmt(width), "height": fmt(height),
                                             "fill": str(canvas.get("background", "#ffffff"))})
     title_layer = add_layer(root, "title", "Accessible title")
-    add_text(title_layer, "abstract-title-text", str(spec.get("title", "Graphical abstract")),
+    wrapped_title = wrap_text(str(spec.get("title", "Graphical abstract")), width - 72, title_size)
+    title_bottom = 48 + (len(wrapped_title.split("\n")) - 1) * title_size * 1.22
+    if title_bottom + 18 > min(panel["y"] for panel in panels):
+        raise ValueError("abstract title overlaps the panel region; shorten it or increase the title-to-panel spacing")
+    add_text(title_layer, "abstract-title-text", wrapped_title,
              36, 48, title_size, family, weight="bold")
     panel_layer = add_layer(root, "panels", "Problem method results conclusion panels")
     component_layer = add_layer(root, "components", "Editable vector components")
@@ -285,30 +296,37 @@ def build(spec, spec_path):
                     "x": fmt(x), "y": fmt(y), "width": fmt(w), "height": fmt(h), "rx": "12",
                     "fill": str(panel.get("fill", "#F7F9FC")), "stroke": str(panel.get("stroke", "#61738A")),
                     "stroke-width": "1.4"})
+        badge_radius = max(15.0, order_size * 0.95)
         ET.SubElement(panel_group, tag("circle"), {"id": f"abstract-panel-{panel_id}-order-badge",
-                    "cx": fmt(x + 24), "cy": fmt(y + 27), "r": "15", "fill": "#243B53",
+                    "cx": fmt(x + 24), "cy": fmt(y + 27), "r": fmt(badge_radius), "fill": "#243B53",
                     "data-reading-order-for": panel_id})
         add_text(panel_group, f"abstract-panel-{panel_id}-order", str(panel["reading_order"]),
-                 x + 24, y + 33, 16, family, anchor="middle", weight="bold", color="#ffffff",
+                 x + 24, y + 27 + order_size * 0.4375, order_size, family, anchor="middle", weight="bold", color="#ffffff",
                  extra={"data-reading-order": str(panel["reading_order"])})
-        add_text(panel_group, f"abstract-panel-{panel_id}-title", panel["title"], x + 48, y + 34,
+        wrapped_panel_title = wrap_text(panel["title"], w - 66, panel_title_size)
+        panel_title_lines = len(wrapped_panel_title.split("\n"))
+        header_height = max(54, 54 + (panel_title_lines - 1) * panel_title_size * 1.22)
+        add_text(panel_group, f"abstract-panel-{panel_id}-title", wrapped_panel_title, x + 48, y + 34,
                  panel_title_size, family, weight="bold", source_ids=panel["source_ids"])
         abstract_elements.append({"element_id": panel_id, "kind": "abstract_panel", "panel_id": panel_id,
                                   "source_ids": panel["source_ids"]})
         claims = panel.get("claims", [])
         claim_area = number(panel.get("claim_area", max(54, 44 * len(claims))), f"panel {panel_id}.claim_area", True)
-        if claim_area + 72 >= h:
+        if claim_area + header_height + 14 >= h:
             raise ValueError(f"panel {panel_id} leaves no usable component area")
-        for index, claim in enumerate(claims):
+        claim_y = y + h - claim_area + 24
+        for claim in claims:
             wrapped = wrap_text(claim["text"], w - 34, claim_size)
-            claim_y = y + h - claim_area + 24 + index * 42
+            line_count = len(wrapped.split("\n"))
+            claim_bottom = claim_y + (line_count - 1) * claim_size * 1.22
+            if claim_bottom > y + h - 10:
+                raise ValueError(f"claim {claim['id']} overflows panel {panel_id}; increase claim_area/panel height or shorten the source-faithful claim")
             add_text(claim_layer, f"abstract-claim-{claim['id']}", wrapped, x + 17, claim_y,
                      claim_size, family, source_ids=claim["source_ids"],
                      extra={"data-claim-id": claim["id"], "data-panel-id": panel_id})
-            if claim_y + (len(wrapped.split("\n")) - 1) * claim_size * 1.22 > y + h - 10:
-                warnings.append(f"claim {claim['id']} may overflow panel {panel_id}; revise layout and inspect")
             abstract_elements.append({"element_id": claim["id"], "kind": "claim", "panel_id": panel_id,
                                       "source_ids": claim["source_ids"]})
+            claim_y = claim_bottom + 32
         component = panel.get("component")
         if not component:
             continue
@@ -333,22 +351,15 @@ def build(spec, spec_path):
         view_box = child_root.get("viewBox")
         if not view_box or len(view_box.replace(",", " ").split()) != 4:
             raise ValueError(f"component {panel_id} needs a four-value SVG viewBox")
-        content_x, content_y = x + 14, y + 54
-        content_w, content_h = w - 28, h - claim_area - 68
+        content_x, content_y = x + 14, y + header_height
+        content_w, content_h = w - 28, h - claim_area - header_height - 14
+        if content_w <= 0 or content_h <= 0:
+            raise ValueError(f"panel {panel_id} has no positive component area after title and claims")
         view_x, view_y, view_w, view_h = (float(item) for item in view_box.replace(",", " ").split())
         if view_w <= 0 or view_h <= 0:
             raise ValueError(f"component {panel_id} has an invalid viewBox")
         effective_scale = min(content_w / view_w, content_h / view_h)
-        minimum_font = number(spec.get("min_effective_font_size", 8), "min_effective_font_size", True)
-        child_font_sizes = []
-        for element in child_root.iter():
-            raw_size = element.get("font-size")
-            if raw_size:
-                match = re.match(r"^([0-9]+(?:\.[0-9]+)?)(?:px|pt)?$", raw_size.strip())
-                if match:
-                    child_font_sizes.append(float(match.group(1)))
-            for style_size in re.findall(r"font-size:\s*([0-9]+(?:\.[0-9]+)?)(?:px|pt)?", element.get("style", "")):
-                child_font_sizes.append(float(style_size))
+        child_font_sizes = [size for _, size in text_font_sizes(child_root)]
         effective_minimum = min(child_font_sizes, default=minimum_font) * effective_scale
         if effective_minimum < minimum_font:
             raise ValueError(f"component {panel_id} effective font size {effective_minimum:.2f} is below required {minimum_font}; enlarge the panel/component area or rebuild the child with larger fonts")

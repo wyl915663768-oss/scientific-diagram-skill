@@ -128,9 +128,16 @@ python3 "$SKILL_DIR/scripts/plot_chart.py" \
   --spec "$SKILL_DIR/assets/example_chart_spec.json" \
   --output /app/output/example-chart.svg \
   --manifest /app/output/example-chart-manifest.json
+
+python3 "$SKILL_DIR/scripts/audit_chart.py" \
+  --evidence "$SKILL_DIR/assets/example_chart_evidence.json" \
+  --spec "$SKILL_DIR/assets/example_chart_spec.json" \
+  --svg /app/output/example-chart.svg \
+  --manifest /app/output/example-chart-manifest.json \
+  --output /app/output/example-chart-audit.json
 ```
 
-The bundled CSV contains synthetic rows solely to demonstrate column/category/color/noncolor mapping. Expected output is an editable SVG and a manifest recording exact row count, source hash, and mapping. No statistic is computed.
+The bundled CSV contains synthetic rows solely to demonstrate column/category/color/noncolor mapping. Expected output is an editable SVG, manifest, and independent chart audit recording exact row count, source hash, fields, units, visual channels, and final SVG bindings. No statistic is computed. See `specification.md` for optional scatter brightness/area encodings; use actual numeric fields and reviewed domains rather than deriving them from marker appearance.
 
 ## Synthetic composed graphical-abstract example
 
@@ -157,6 +164,10 @@ python3 "$SKILL_DIR/scripts/plot_chart.py" \
 python3 "$SKILL_DIR/scripts/audit_evidence.py" \
   --evidence "$ABSTRACT_WORK/example_chart_evidence.json" --spec "$ABSTRACT_WORK/example_chart_spec.json" \
   --output "$ABSTRACT_WORK/results-evidence-audit.json"
+python3 "$SKILL_DIR/scripts/audit_chart.py" \
+  --evidence "$ABSTRACT_WORK/example_chart_evidence.json" --spec "$ABSTRACT_WORK/example_chart_spec.json" \
+  --svg "$ABSTRACT_WORK/results.svg" --manifest "$ABSTRACT_WORK/results-manifest.json" \
+  --output "$ABSTRACT_WORK/results-chart-audit.json"
 
 python3 "$SKILL_DIR/scripts/audit_evidence.py" \
   --evidence "$ABSTRACT_WORK/example_abstract_evidence.json" --spec "$ABSTRACT_WORK/example_abstract_spec.json" \
@@ -199,7 +210,7 @@ python3 "$SKILL_DIR/scripts/audit_delivery.py" \
 
 For the synthetic example, substitute `$SKILL_DIR/assets/example_case.json` as `--case`. For a composed abstract, use `--spec "$ABSTRACT_WORK/example_abstract_spec.json" --evidence "$ABSTRACT_WORK/example_abstract_evidence.json" --editable-source /app/output/abstract.svg --manifest /app/output/abstract-manifest.json --topology-audit /app/output/abstract-audit.json --evidence-audit /app/output/abstract-evidence-audit.json`. The finalizer registers child scientific elements from the abstract manifest; review every one and retain child records as extra artifacts where permitted.
 
-The finalizer preserves the contract, copies final records into the output directory, rejects stale manifests/exports, downgrades stale review/audit bindings, and leaves the result `partial` until all completion conditions hold. Repeated execution is idempotent. Required export formats are read from `evidence.constraints.formats`. For SVG edits, add `--extra-artifact edit_operations=/app/work/edits.json` so the edit manifest's operations hash is independently bound to a declared artifact. The synthetic package does not predeclare scientific or visual passes. A failed independent audit with `--downgrade-on-error` also prevents a stale `complete` claim from surviving.
+The finalizer preserves the contract, copies final records into the output directory, rejects stale manifests/exports, downgrades stale review/audit bindings, and leaves the result `partial` until all completion conditions hold. Repeated execution is idempotent. Required export formats are read from `evidence.constraints.formats`; when only SVG is required, omit `--export-report`, leave exports empty, and bind the visual review with the current `svg_sha256`. For SVG edits, add `--extra-artifact edit_operations=/app/work/edits.json` so the edit manifest's operations hash is independently bound to a declared artifact. The synthetic package does not predeclare scientific or visual passes. A failed independent audit with `--downgrade-on-error` also prevents a stale `complete` claim from surviving.
 
 ## Failure handling and expected nonzero exits
 
@@ -208,13 +219,15 @@ The finalizer preserves the contract, copies final records into the output direc
 - Duplicate ID/step number, invalid port, unknown apparatus symbol, unknown endpoint, assembly arrow, recycle without waypoints, or legend mismatch: route builder fails before producing a scientific figure.
 - Stale manifest, reversed/tampered SVG endpoints, changed label, missing marker, or extra edge: route audit fails. Rebuild from the specification rather than patching the report.
 - Source/output same path or hardlink alias, changed source hash, unknown SVG ID, unsafe attribute, unequal multiline replacement lines, or lost element ID: editor fails. Select the correct copy/operation; never modify the original.
-- Missing/non-numeric data, category mismatch, repeated bar rows, or unavailable plotting dependency: chart driver fails. Do not impute or aggregate silently.
+- Missing/non-numeric data, category mismatch, repeated bar rows, requested transformation, invalid continuous domain, out-of-domain values, or unavailable plotting dependency: chart driver fails. Do not impute, aggregate, normalize, or extend a scale silently.
+- Chart row-count/field/unit/transform/visual-channel drift, missing legend labels, stale source/data/SVG hashes, or an omitted standalone/composed chart audit: `audit_chart.py` or abstract audit fails. Regenerate and re-audit the actual chart.
 - Renderer unavailable or output invalid: exporter writes a failure/partial report and exits nonzero. Retain the editable SVG and mark the case partial.
+- Requested canvas/font mismatch, unverified DPI/page size/font embedding/color space, or unaccepted font substitution: evidence/export/finalization prevents `complete`. Record actual measurements and fallback review or correct the export; unrequested optional properties remain `not_checked` without blocking.
 - Stale build/export hash during finalization: finalizer exits nonzero without replacing the prior result. Regenerate the dependent reports. Unverified elements or stale/missing scientific/visual reviews produce an honest `partial` result.
 - Missing contract field/artifact, hash mismatch, invalid PNG/PDF, stale JSON report binding, absent visual/scientific pass, or unresolved uncertainty for a claimed complete result: delivery audit fails. Correct the artifact or downgrade status honestly. `--downgrade-on-error` performs the latter atomically and records why.
 - No usable figure because material is missing or production failed: retain an initialized contract-preserving `blocked`/`failed` result with no figure artifacts and actual uncertainty; the delivery audit accepts this honest noncomplete state.
 - Missing scale value/unit/target/`geometry_mapping`, or changed scale-bar geometry/metadata: schematic build/audit fails. Draw only source-calibrated scales; schematic dimensions alone do not justify a scale bar.
-- Missing/duplicated abstract role or claim, invalid reading order, panel overlap, stale child/audit hash, absent child audit, chart field/unit mismatch, repeated noncolor category encoding, or excessive child shrinkage: abstract evidence/composition/audit fails. Correct the story evidence, child artifact, mapping, or layout; never bypass a child audit or reduce scientific content merely to fit.
+- Missing/duplicated abstract role or claim, invalid reading order, panel overlap, stale child/audit hash, absent child audit, chart field/unit mismatch, repeated noncolor category encoding, unresolved/nonfinite font or CSS size, title/claim overflow, or excessive child shrinkage: abstract evidence/composition/audit fails. Correct the story evidence, child artifact, mapping, or layout; never bypass a child audit or reduce scientific content merely to fit.
 - Crowded canvas: revise explicit geometry or split source-supported panels; never drop required science merely to fit.
 
 ## Self-check and maintenance

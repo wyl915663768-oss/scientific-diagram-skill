@@ -5,6 +5,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import struct
@@ -20,6 +21,9 @@ SKILL_DIR = SCRIPT_DIR.parent
 ASSETS = SKILL_DIR / "assets"
 sys.path.insert(0, str(SCRIPT_DIR))
 from audit_delivery import check_png  # noqa: E402
+from export_svg import preflight_svg  # noqa: E402
+from finalize_result import normalized_font_name  # noqa: E402
+from svg_font import text_font_sizes  # noqa: E402
 
 
 def sha256(path):
@@ -203,6 +207,35 @@ class SkillRegressionTests(unittest.TestCase):
         self.assertNotEqual(completed.returncode, 0)
         self.assertIn("geometry_mapping", completed.stderr)
 
+    def test_css_inheritance_transform_fonts_and_unknown_size_fail_closed(self):
+        root = ET.fromstring('<svg xmlns="http://www.w3.org/2000/svg"><style>.small { font-size: 8px; }</style>'
+                             '<g font-size="20"><g transform="scale(0.5)"><text id="inherited">A</text>'
+                             '<text id="css" class="small">B</text></g></g></svg>')
+        self.assertEqual(dict(text_font_sizes(root)), {"inherited": 10.0, "css": 4.0})
+        cascade = ET.fromstring('<svg xmlns="http://www.w3.org/2000/svg"><style>.a {font-size:20px} .b {font-size:8px}</style>'
+                                '<text id="cascade" class="a b" font-size="30">A</text>'
+                                '<text id="inline" style="font-size:8px" font-size="20">B</text>'
+                                '<g font-size="20"><text id="shear" transform="matrix(1 0 .9 .1 0 0)">C</text></g></svg>')
+        sizes = dict(text_font_sizes(cascade))
+        self.assertEqual(sizes["cascade"], 8.0)
+        self.assertEqual(sizes["inline"], 8.0)
+        self.assertLess(sizes["shear"], 2.0)
+        self.assertGreater(sizes["shear"], 0.0)
+        unknown = ET.fromstring('<svg xmlns="http://www.w3.org/2000/svg"><text id="unknown">A</text></svg>')
+        with self.assertRaisesRegex(ValueError, "no resolvable font-size"):
+            text_font_sizes(unknown)
+
+    def test_svg_viewport_physical_units_control_export_geometry(self):
+        source = self.work / "points.svg"
+        source.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="460.8pt" height="302.4pt" viewBox="0 0 460.8 302.4"><text font-size="12">A</text></svg>', encoding="utf-8")
+        geometry = preflight_svg(source)
+        self.assertAlmostEqual(geometry["width_user"], 614.4)
+        self.assertAlmostEqual(geometry["height_user"], 403.2)
+        relative = self.work / "relative.svg"
+        relative.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 100 100"/>', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "absolute length"):
+            preflight_svg(relative)
+
     def test_hardlink_alias_cannot_modify_original(self):
         built, original, _ = self.build_generic(ASSETS / "example_spec.json", "hardlink")
         self.assertEqual(built.returncode, 0, built.stderr)
@@ -240,6 +273,30 @@ class SkillRegressionTests(unittest.TestCase):
                                     "--output", self.work / "bad.svg", "--manifest", self.work / "bad-edit.json")
         self.assertNotEqual(completed.returncode, 0)
         self.assertIn("tspans", completed.stderr)
+
+    def test_mixed_direct_text_and_tspans_round_trip_without_stale_text(self):
+        source = self.work / "mixed-text.svg"
+        source.write_text('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 80">'
+                          '<text id="claim" x="5" y="20">Old first<tspan x="5" dy="20">old second</tspan></text></svg>',
+                          encoding="utf-8")
+        operations = self.work / "mixed-text-edits.json"
+        self.write_json(operations, {"operations": [{"op": "set_text", "id": "claim", "text": "New first\nnew second",
+                        "reason": "Synthetic mixed-content preservation test", "source_ids": ["SYNTHETIC"]}]})
+        edited = self.work / "mixed-text-edited.svg"
+        completed = self.run_script("edit_svg.py", "--source", source, "--operations", operations,
+                                    "--output", edited, "--manifest", self.work / "mixed-text-manifest.json")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        root = ET.parse(edited).getroot()
+        claim = next(element for element in root.iter() if element.get("id") == "claim")
+        self.assertEqual(re.sub(r"\s+", "", "".join(claim.itertext())), "Newfirstnewsecond")
+        self.assertNotIn("Old", "".join(claim.itertext()))
+        before = sha256(edited)
+        self.write_json(operations, {"operations": [{"op": "set_text", "id": "claim", "text": "one line",
+                        "reason": "Synthetic mixed-content negative test", "source_ids": ["SYNTHETIC"]}]})
+        completed = self.run_script("edit_svg.py", "--source", source, "--operations", operations,
+                                    "--output", edited, "--manifest", self.work / "mixed-text-manifest.json")
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertEqual(sha256(edited), before)
 
     def test_linked_artwork_is_embedded_and_active_content_fails(self):
         (self.work / "pixel.png").write_bytes(synthetic_png())
@@ -307,6 +364,85 @@ class SkillRegressionTests(unittest.TestCase):
         self.assertNotEqual(completed.returncode, 0)
         self.assertIn("unique", completed.stderr)
 
+    def test_scatter_brightness_area_domains_units_and_audit(self):
+        try:
+            import matplotlib  # noqa: F401
+            import numpy  # noqa: F401
+        except ImportError:
+            self.skipTest("Matplotlib/NumPy unavailable")
+        (self.work / "bubble.csv").write_text(
+            "dose,response,group,intensity,weight\n1,2,A,2,1\n2,4,A,8,5\n1,1,B,4,2\n2,3,B,6,4\n", encoding="utf-8")
+        spec = {"data": "bubble.csv", "chart_type": "scatter", "x": "dose", "y": "response", "category": "group",
+                "x_type": "numeric", "color_field": "intensity", "size_field": "weight",
+                "x_label": "Dose", "y_label": "Response", "color_label": "Intensity (a.u.)", "size_label": "Weight (mg)",
+                "units": {"color": "a.u.", "size": "mg"}, "color_domain": [0, 10], "size_domain": [1, 5],
+                "size_range": [40, 400], "categories": [{"value": "A", "marker": "o"}, {"value": "B", "marker": "s"}],
+                "source_ids": ["SYNTHETIC_CHART"]}
+        spec_path = self.work / "bubble-spec.json"
+        self.write_json(spec_path, spec)
+        evidence = {"sources": [{"source_id": "SYNTHETIC_CHART", "path": "bubble.csv", "version": "1.0",
+                                 "sha256": sha256(self.work / "bubble.csv"), "locators": ["all synthetic bubble rows"]}],
+                    "entities": [], "interfaces": [], "relations": [],
+                    "data_mappings": [{"element_id": "bubble-map", "source_ids": ["SYNTHETIC_CHART"],
+                                       "locator": "all synthetic bubble rows",
+                                       "fields": {"x": "dose", "y": "response", "category": "group", "color": "intensity", "size": "weight"},
+                                       "units": {"color": "a.u.", "size": "mg"},
+                                       "visual_channels": ["position", "brightness", "area"], "transform": "none"}],
+                    "constraints": {"formats": ["svg"]}, "issues": []}
+        evidence_path = self.work / "bubble-evidence.json"
+        self.write_json(evidence_path, evidence)
+        svg = self.work / "bubble.svg"
+        manifest = self.work / "bubble-manifest.json"
+        completed = self.run_script("plot_chart.py", "--spec", spec_path, "--output", svg, "--manifest", manifest)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        completed = self.run_script("audit_evidence.py", "--spec", spec_path, "--evidence", evidence_path,
+                                    "--output", self.work / "bubble-evidence-audit.json")
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        audit = self.work / "bubble-chart-audit.json"
+        completed = self.run_script("audit_chart.py", "--spec", spec_path, "--evidence", evidence_path,
+                                    "--svg", svg, "--manifest", manifest, "--output", audit)
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr + json.dumps(self.load_json(audit), ensure_ascii=False))
+        payload = self.load_json(manifest)
+        self.assertEqual(payload["visual_channels"], ["position", "brightness", "area"])
+        auto_spec = copy.deepcopy(spec)
+        auto_spec.pop("color_domain")
+        auto_spec.pop("size_domain")
+        auto_spec_path = self.work / "auto-bubble-spec.json"
+        self.write_json(auto_spec_path, auto_spec)
+        auto_svg = self.work / "auto-bubble.svg"
+        auto_manifest = self.work / "auto-bubble-manifest.json"
+        completed = self.run_script("plot_chart.py", "--spec", auto_spec_path, "--output", auto_svg, "--manifest", auto_manifest)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        completed = self.run_script("audit_chart.py", "--spec", auto_spec_path, "--evidence", evidence_path,
+                                    "--svg", auto_svg, "--manifest", auto_manifest, "--output", self.work / "auto-bubble-audit.json")
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr + json.dumps(self.load_json(self.work / "auto-bubble-audit.json"), ensure_ascii=False))
+        self.assertEqual(self.load_json(auto_manifest)["quantitative_encodings"]["color"]["domain"], [2.0, 8.0])
+        tampered_manifest = copy.deepcopy(payload)
+        tampered_manifest["quantitative_encodings"]["color"]["domain"] = [0, 999]
+        tampered_manifest["quantitative_encodings"]["size"]["marker_area_range"] = [1, 2]
+        tampered_path = self.work / "tampered-bubble-manifest.json"
+        self.write_json(tampered_path, tampered_manifest)
+        completed = self.run_script("audit_chart.py", "--spec", spec_path, "--evidence", evidence_path,
+                                    "--svg", svg, "--manifest", tampered_path, "--output", self.work / "tampered-bubble-audit.json")
+        self.assertNotEqual(completed.returncode, 0)
+        errors = self.load_json(self.work / "tampered-bubble-audit.json")["errors"]
+        self.assertTrue(any("domain differs" in error for error in errors), errors)
+        self.assertTrue(any("area range differs" in error for error in errors), errors)
+        missing_channels = copy.deepcopy(evidence)
+        del missing_channels["data_mappings"][0]["visual_channels"]
+        missing_channels_path = self.work / "missing-channels-evidence.json"
+        self.write_json(missing_channels_path, missing_channels)
+        completed = self.run_script("audit_chart.py", "--spec", spec_path, "--evidence", missing_channels_path,
+                                    "--svg", svg, "--manifest", manifest, "--output", self.work / "missing-channels-audit.json")
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertTrue(any("must declare visual_channels" in error for error in self.load_json(self.work / "missing-channels-audit.json")["errors"]))
+        spec["color_domain"] = [0, 1]
+        self.write_json(spec_path, spec)
+        completed = self.run_script("plot_chart.py", "--spec", spec_path, "--output", self.work / "bad-bubble.svg",
+                                    "--manifest", self.work / "bad-bubble-manifest.json")
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("outside color_domain", completed.stderr)
+
     def prepare_abstract(self):
         for source in ASSETS.iterdir():
             if source.is_file():
@@ -329,6 +465,11 @@ class SkillRegressionTests(unittest.TestCase):
         completed = self.run_script("audit_evidence.py", "--evidence", self.work / "example_chart_evidence.json",
                                     "--spec", self.work / "example_chart_spec.json",
                                     "--output", self.work / "results-evidence-audit.json")
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        completed = self.run_script("audit_chart.py", "--evidence", self.work / "example_chart_evidence.json",
+                                    "--spec", self.work / "example_chart_spec.json", "--svg", self.work / "results.svg",
+                                    "--manifest", self.work / "results-manifest.json",
+                                    "--output", self.work / "results-chart-audit.json")
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         completed = self.run_script("audit_evidence.py", "--evidence", self.work / "example_abstract_evidence.json",
                                     "--spec", self.work / "example_abstract_spec.json",
@@ -370,6 +511,18 @@ class SkillRegressionTests(unittest.TestCase):
                                     "--output", self.work / "excessive.svg", "--manifest", self.work / "excessive-manifest.json")
         self.assertNotEqual(completed.returncode, 0)
         self.assertIn("effective font size", completed.stderr)
+        overfull = self.load_json(self.work / "example_abstract_spec.json")
+        overfull["panels"][0]["claims"].append({
+            "id": "question-long-claim",
+            "text": "A deliberately extended synthetic claim " * 18,
+            "source_ids": ["SYNTHETIC"]
+        })
+        overfull_path = self.work / "overfull-claims.json"
+        self.write_json(overfull_path, overfull)
+        completed = self.run_script("compose_abstract.py", "--spec", overfull_path,
+                                    "--output", self.work / "overfull.svg", "--manifest", self.work / "overfull-manifest.json")
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertTrue("overflows" in completed.stderr or "overlaps" in completed.stderr, completed.stderr)
         before_method = sha256(self.work / "method.svg")
         completed = self.run_script("compose_abstract.py", *arguments, "--output", self.work / "method.svg",
                                     "--manifest", self.work / "alias-manifest.json")
@@ -390,6 +543,62 @@ class SkillRegressionTests(unittest.TestCase):
         completed = self.audit_abstract()
         self.assertNotEqual(completed.returncode, 0)
         self.assertTrue(any("hash mismatch" in error or "stale" in error for error in self.load_json(self.work / "abstract-audit.json")["errors"]))
+
+    def test_long_identifier_claims_and_order_badges_pass_independent_audit(self):
+        self.prepare_abstract()
+        spec = self.load_json(self.work / "example_abstract_spec.json")
+        for panel in spec["panels"]:
+            panel.pop("component", None)
+            panel["claim_area"] = 54
+        spec["panels"][0]["claims"][0]["text"] = "SYNTHETIC" + "X" * 100
+        spec["panels"][0]["claim_area"] = 180
+        spec["font"].update({"title_size": 20, "panel_title_size": 20, "claim_size": 20})
+        spec["min_effective_font_size"] = 20
+        self.write_json(self.work / "example_abstract_spec.json", spec)
+        evidence = self.load_json(self.work / "example_abstract_evidence.json")
+        evidence["claims"][0]["text"] = spec["panels"][0]["claims"][0]["text"]
+        evidence["data_mappings"] = []
+        self.write_json(self.work / "example_abstract_evidence.json", evidence)
+        completed = self.run_script("audit_evidence.py", "--evidence", self.work / "example_abstract_evidence.json",
+                                    "--spec", self.work / "example_abstract_spec.json", "--output", self.work / "abstract-evidence-audit.json")
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr + json.dumps(self.load_json(self.work / "abstract-evidence-audit.json"), ensure_ascii=False))
+        completed = self.run_script("compose_abstract.py", "--spec", self.work / "example_abstract_spec.json",
+                                    "--output", self.work / "long-claim.svg", "--manifest", self.work / "long-claim-manifest.json")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        completed = self.audit_abstract(svg=self.work / "long-claim.svg", manifest=self.work / "long-claim-manifest.json")
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr + json.dumps(self.load_json(self.work / "abstract-audit.json"), ensure_ascii=False))
+        root = ET.parse(self.work / "long-claim.svg").getroot()
+        badges = [element for element in root.iter() if element.get("data-reading-order") and element.tag.rsplit("}", 1)[-1] == "text"]
+        self.assertEqual(len(badges), 4)
+        self.assertTrue(all(float(element.get("font-size")) >= 20 for element in badges))
+        nan_root = ET.parse(self.work / "long-claim.svg").getroot()
+        order_node = next(element for element in nan_root.iter() if element.get("id") == "abstract-panel-question-panel-order")
+        order_node.set("font-size", "nan")
+        nan_svg = self.work / "nan-badge.svg"
+        ET.ElementTree(nan_root).write(nan_svg, encoding="utf-8", xml_declaration=True)
+        nan_manifest = self.load_json(self.work / "long-claim-manifest.json")
+        nan_manifest["svg_sha256"] = sha256(nan_svg)
+        nan_manifest_path = self.work / "nan-badge-manifest.json"
+        self.write_json(nan_manifest_path, nan_manifest)
+        completed = self.audit_abstract(svg=nan_svg, manifest=nan_manifest_path)
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertTrue(any("root typography" in error for error in self.load_json(self.work / "abstract-audit.json")["errors"]))
+
+    def test_standalone_chart_audit_rejects_row_count_and_transform_drift(self):
+        self.prepare_abstract()
+        manifest_path = self.work / "results-manifest.json"
+        manifest = self.load_json(manifest_path)
+        manifest["row_count"] += 1
+        manifest["transform"] = "unexpected normalization"
+        self.write_json(manifest_path, manifest)
+        audit = self.work / "standalone-chart-negative.json"
+        completed = self.run_script("audit_chart.py", "--evidence", self.work / "example_chart_evidence.json",
+                                    "--spec", self.work / "example_chart_spec.json", "--svg", self.work / "results.svg",
+                                    "--manifest", manifest_path, "--output", audit)
+        self.assertNotEqual(completed.returncode, 0)
+        errors = self.load_json(audit)["errors"]
+        self.assertTrue(any("row_count" in error for error in errors), errors)
+        self.assertTrue(any("transform" in error for error in errors), errors)
 
     def test_abstract_finalizer_requires_reviews_and_registers_child_elements(self):
         self.prepare_abstract()
@@ -486,6 +695,33 @@ class SkillRegressionTests(unittest.TestCase):
                                     "--result", result, "--output", result)
         self.assertEqual(completed.returncode, 2)
         self.assertEqual(sha256(result), before)
+
+    def test_canvas_and_font_constraints_are_enforced(self):
+        evidence = self.load_json(ASSETS / "example_evidence.json")
+        evidence["constraints"]["width"] = 999
+        evidence["constraints"]["font"] = "Definitely Missing Font"
+        path = self.work / "constraint-mismatch-evidence.json"
+        self.write_json(path, evidence)
+        (self.work / "example_source.md").write_bytes((ASSETS / "example_source.md").read_bytes())
+        spec = self.work / "route-spec.json"
+        spec.write_bytes((ASSETS / "example_route_spec.json").read_bytes())
+        audit = self.work / "constraint-mismatch-audit.json"
+        completed = self.run_script("audit_evidence.py", "--evidence", path, "--spec", spec, "--output", audit)
+        self.assertNotEqual(completed.returncode, 0)
+        errors = self.load_json(audit)["errors"]
+        self.assertTrue(any("constraint width" in error for error in errors), errors)
+        self.assertNotEqual(normalized_font_name("Arial"), normalized_font_name("NotArial"))
+        self.assertNotEqual(normalized_font_name("Arial"), normalized_font_name("Arial Narrow"))
+        self.assertEqual(normalized_font_name("Arial"), normalized_font_name("BAAAAA+Arial-Bold"))
+        evidence["constraints"]["width"] = None
+        evidence["constraints"]["font"] = "Arial"
+        self.write_json(path, evidence)
+        deceptive_spec = self.load_json(ASSETS / "example_route_spec.json")
+        deceptive_spec["font"]["family"] = "NotArial"
+        self.write_json(spec, deceptive_spec)
+        completed = self.run_script("audit_evidence.py", "--evidence", path, "--spec", spec, "--output", audit)
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertTrue(any("constraint font" in error for error in self.load_json(audit)["errors"]))
 
     def test_containment_parallel_and_resolved_issue_semantics(self):
         evidence = self.load_json(ASSETS / "example_evidence.json")
@@ -630,6 +866,109 @@ class SkillRegressionTests(unittest.TestCase):
         payload = self.load_json(result)
         self.assertEqual(payload["status"], "partial")
         self.assertTrue(any("unknown-element" in item.get("element_ids", []) for item in payload["uncertainty"]))
+    def test_requested_dpi_requires_verified_export_dimensions(self):
+        prepared = self.prepare_finalizer()
+        _, _, evidence, _, result, _, _, evidence_audit, _, export = prepared
+        ledger = self.load_json(evidence)
+        ledger["constraints"]["formats"] = ["svg", "png"]
+        ledger["constraints"]["dpi"] = 300
+        self.write_json(evidence, ledger)
+        completed = self.run_script("audit_evidence.py", "--evidence", evidence, "--spec", self.work / "work" / "figure.spec.json",
+                                    "--output", evidence_audit)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        report = self.load_json(export)
+        report["status"] = "complete"
+        report["requested_dpi"] = 96
+        report["exports"] = report["exports"][:1]
+        report["exports"][0]["inspection"] = {"dimension_matches_requested_dpi": False}
+        self.write_json(export, report)
+        completed = self.finalize(prepared)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        payload = self.load_json(result)
+        self.assertEqual(payload["checks"]["resolution"]["status"], "not_checked")
+        self.assertTrue(any("300 DPI" in item.get("detail", "") for item in payload["uncertainty"]))
+
+    def test_svg_only_completion_clears_stale_constraints_and_audit_rederives_requirements(self):
+        prepared = self.prepare_finalizer()
+        output, _, evidence, spec, result, svg, manifest, evidence_audit, route_audit, _ = prepared
+        ledger = self.load_json(evidence)
+        ledger["constraints"]["formats"] = ["svg"]
+        ledger["constraints"]["font"] = "Arial"
+        self.write_json(evidence, ledger)
+        completed = self.run_script("audit_evidence.py", "--evidence", evidence, "--spec", spec, "--output", evidence_audit)
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+
+        def finalize_svg_only(scientific=None, visual=None):
+            arguments = ["--case", ASSETS / "example_case.json", "--result", result, "--evidence", evidence,
+                         "--spec", spec, "--editable-source", svg, "--evidence-audit", evidence_audit,
+                         "--topology-audit", route_audit, "--manifest", manifest]
+            if scientific:
+                arguments.extend(["--scientific-review", scientific])
+            if visual:
+                arguments.extend(["--visual-review", visual])
+            return self.run_script("finalize_result.py", *arguments)
+
+        completed = finalize_svg_only()
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        payload = self.load_json(result)
+        self.assertEqual(payload["status"], "partial")
+        self.assertEqual(payload["checks"]["font"]["status"], "not_checked")
+        ledger.pop("font", None)
+        ledger["constraints"].pop("font", None)
+        self.write_json(evidence, ledger)
+        completed = self.run_script("audit_evidence.py", "--evidence", evidence, "--spec", spec, "--output", evidence_audit)
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        completed = finalize_svg_only()
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        payload = self.load_json(result)
+        self.assertEqual(payload["checks"]["font"], {"status": "not_applicable", "required": False})
+        scientific = self.work / "svg-only-scientific.json"
+        self.write_json(scientific, {"status": "passed", "method": "Synthetic SVG-only source comparison",
+                                     "spec_sha256": sha256(spec), "svg_sha256": sha256(svg),
+                                     "verified_elements": [item["element_id"] for item in payload["evidence"]]})
+        visual = self.work / "svg-only-visual.json"
+        self.write_json(visual, {"status": "passed", "detail": "Stale visual review without an SVG binding"})
+        completed = finalize_svg_only(scientific, visual)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(self.load_json(result)["status"], "partial")
+        self.assertTrue(any("SVG-only visual review" in item.get("detail", "") for item in self.load_json(result)["uncertainty"]))
+        self.write_json(visual, {"status": "passed", "detail": "Synthetic SVG-only render inspected; no PNG/PDF required",
+                                 "svg_sha256": sha256(svg)})
+        completed = finalize_svg_only(scientific, visual)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        payload = self.load_json(result)
+        self.assertEqual(payload["status"], "complete", payload["uncertainty"])
+        self.assertEqual(payload["checks"]["export"]["status"], "not_applicable")
+        self.assertEqual(payload["exports"], [])
+        audit = output / "delivery-audit.json"
+        completed = self.run_script("audit_delivery.py", "--case", ASSETS / "example_case.json", "--result", result, "--output", audit)
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr + json.dumps(self.load_json(audit), ensure_ascii=False))
+        copied_visual = output / payload["artifacts"]["visual_review_report"]
+        valid_visual_payload = self.load_json(copied_visual)
+        stale_visual_payload = copy.deepcopy(valid_visual_payload)
+        stale_visual_payload["svg_sha256"] = "0" * 64
+        self.write_json(copied_visual, stale_visual_payload)
+        completed = self.run_script("audit_delivery.py", "--case", ASSETS / "example_case.json", "--result", result, "--output", audit)
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertTrue(any("SVG-only visual review" in error for error in self.load_json(audit)["errors"]))
+        self.write_json(copied_visual, valid_visual_payload)
+        copied_ledger_path = payload["artifacts"]["evidence_ledger"]
+        copied_ledger = output / copied_ledger_path
+        copied_payload = self.load_json(copied_ledger)
+        copied_payload["constraints"]["font"] = "Arial"
+        self.write_json(copied_ledger, copied_payload)
+        payload["artifacts"]["evidence_ledger"] = {"path": copied_ledger_path}
+        del payload["checks"]["font"]
+        self.write_json(result, payload)
+        completed = self.run_script("audit_delivery.py", "--case", ASSETS / "example_case.json", "--result", result, "--output", audit)
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertTrue(any("required font quality check" in error for error in self.load_json(audit)["errors"]))
+        payload["checks"]["font"] = {"required": True, "requested": "Arial", "actual": ["NotArial"], "status": "passed"}
+        self.write_json(result, payload)
+        completed = self.run_script("audit_delivery.py", "--case", ASSETS / "example_case.json", "--result", result, "--output", audit)
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertTrue(any("without the requested font family" in error for error in self.load_json(audit)["errors"]))
+
     def test_png_only_requirement_does_not_invent_pdf_requirement(self):
         prepared = self.prepare_finalizer()
         _, _, evidence, spec, result, _, _, evidence_audit, _, export = prepared

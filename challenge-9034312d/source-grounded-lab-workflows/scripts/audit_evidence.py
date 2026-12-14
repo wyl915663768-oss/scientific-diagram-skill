@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 import sys
 from pathlib import Path
@@ -55,7 +56,7 @@ def main():
             return 2
     errors, warnings = [], []
     details = {"sources": [], "entities": [], "relations": [], "interfaces": [], "data_mappings": [],
-               "abstract_panels": [], "claims": []}
+               "abstract_panels": [], "claims": [], "constraints": []}
     try:
         evidence_path = Path(args.evidence).resolve()
         spec_path = Path(args.spec).resolve()
@@ -63,6 +64,35 @@ def main():
         spec = json.loads(spec_path.read_text(encoding="utf-8"))
         if not isinstance(evidence, dict) or not isinstance(spec, dict):
             raise ValueError("evidence and specification roots must be objects")
+        constraints = evidence.get("constraints", {})
+        if isinstance(constraints, dict):
+            canvas = spec.get("canvas", spec.get("figure", {}))
+            for dimension in ("width", "height"):
+                expected = constraints.get(dimension)
+                if expected is None:
+                    continue
+                try:
+                    expected_number = float(expected)
+                    actual_number = float(canvas.get(dimension, "nan"))
+                    if not math.isfinite(expected_number) or expected_number <= 0 or not math.isfinite(actual_number):
+                        raise ValueError
+                    if abs(expected_number - actual_number) > 1e-6:
+                        errors.append(f"constraint {dimension} {expected_number} differs from specification canvas {actual_number}")
+                    details["constraints"].append({"property": dimension, "expected": expected_number, "actual": actual_number})
+                except (TypeError, ValueError):
+                    errors.append(f"constraint {dimension} must be a positive finite number in the specification canvas")
+            requested_font = constraints.get("font")
+            if requested_font:
+                actual_font = spec.get("font", {}).get("family") if isinstance(spec.get("font", {}), dict) else None
+                actual_font = actual_font or spec.get("font_family")
+                if not isinstance(actual_font, str):
+                    errors.append(f"constraint font {requested_font!r} differs from specification font {actual_font!r}")
+                else:
+                    normalize = lambda value: "".join(str(value).strip().strip("'\"").split()).casefold()
+                    families = {normalize(item) for item in actual_font.split(",") if item.strip()}
+                    if normalize(requested_font) not in families:
+                        errors.append(f"constraint font {requested_font!r} differs from specification font {actual_font!r}")
+                details["constraints"].append({"property": "font", "expected": requested_font, "declared": actual_font})
         evidence_sources = indexed(evidence.get("sources"), "source_id", "sources", errors)
         indexed(evidence.get("data_mappings", []), "element_id", "data mappings", errors)
         spec_sources = indexed(spec.get("sources"), "id", "specification sources", errors) if not spec.get("chart_type") else {}
@@ -125,8 +155,9 @@ def main():
                 errors.append("chart requires at least one evidence data_mapping")
             else:
                 expected_fields = {"x": spec.get("x"), "y": spec.get("y")}
-                if spec.get("category"):
-                    expected_fields["category"] = spec["category"]
+                for spec_key, evidence_key in (("category", "category"), ("color_field", "color"), ("size_field", "size")):
+                    if spec.get(spec_key):
+                        expected_fields[evidence_key] = spec[spec_key]
                 matched = False
                 for mapping in mappings:
                     if not isinstance(mapping, dict):

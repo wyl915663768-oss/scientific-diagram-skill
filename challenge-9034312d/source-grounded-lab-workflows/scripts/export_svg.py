@@ -5,9 +5,11 @@ import argparse
 import hashlib
 import importlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import struct
 import subprocess
@@ -71,6 +73,19 @@ def pdf_check(path):
     return {"bytes": len(data)}
 
 
+def svg_length_px(value, attribute):
+    match = re.fullmatch(r"\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(px|pt|pc|in|mm|cm)?\s*", str(value or ""))
+    if not match:
+        raise ValueError(f"SVG {attribute} must be an absolute length in px, pt, pc, in, mm, or cm")
+    number = float(match.group(1))
+    unit = match.group(2) or "px"
+    factors = {"px": 1.0, "pt": 96 / 72, "pc": 16.0, "in": 96.0, "mm": 96 / 25.4, "cm": 96 / 2.54}
+    result = number * factors[unit]
+    if not math.isfinite(result) or result <= 0:
+        raise ValueError(f"SVG {attribute} must be positive and finite")
+    return result
+
+
 def preflight_svg(path):
     raw = Path(path).read_bytes()
     if b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
@@ -92,6 +107,68 @@ def preflight_svg(path):
                 raise ValueError("event handlers and script URLs are not accepted")
             if attribute in {"href", "src"} and lowered and not lowered.startswith(("#", "data:")):
                 raise ValueError("external SVG references must be embedded before export")
+    view_box = root.get("viewBox")
+    values = None
+    if view_box:
+        try:
+            values = [float(item) for item in view_box.replace(",", " ").split()]
+        except ValueError as exc:
+            raise ValueError("SVG viewBox must be numeric") from exc
+        if len(values) != 4 or any(not math.isfinite(item) for item in values) or values[2] <= 0 or values[3] <= 0:
+            raise ValueError("SVG viewBox must contain four finite values with positive width/height")
+    raw_width, raw_height = root.get("width"), root.get("height")
+    if raw_width is not None:
+        width = svg_length_px(raw_width, "width")
+    if raw_height is not None:
+        height = svg_length_px(raw_height, "height")
+    if raw_width is None and raw_height is None:
+        if values is None:
+            raise ValueError("SVG needs a valid viewBox or absolute width/height for export-dimension checks")
+        width, height = values[2], values[3]
+    elif raw_width is None:
+        if values is None:
+            raise ValueError("SVG width is required when height has no viewBox aspect ratio")
+        width = height * values[2] / values[3]
+    elif raw_height is None:
+        if values is None:
+            raise ValueError("SVG height is required when width has no viewBox aspect ratio")
+        height = width * values[3] / values[2]
+    return {"width_user": width, "height_user": height, "view_box": view_box,
+            "view_box_width": values[2] if values else None, "view_box_height": values[3] if values else None}
+
+
+def pdf_tool_inspection(path):
+    result = {"fonts_status": "not_checked", "fonts": [], "all_fonts_embedded": None}
+    executable = shutil.which("pdfinfo")
+    if executable:
+        completed = subprocess.run([executable, str(path)], capture_output=True, text=True, timeout=60, check=False)
+        if completed.returncode != 0:
+            raise RuntimeError(f"pdfinfo failed: {(completed.stderr or completed.stdout)[-1000:]}")
+        result["pdfinfo_returncode"] = 0
+        pages = re.search(r"^Pages:\s+(\d+)", completed.stdout, flags=re.M)
+        size = re.search(r"^Page size:\s+([0-9.]+)\s+x\s+([0-9.]+)\s+pts", completed.stdout, flags=re.M)
+        if pages:
+            result["pages"] = int(pages.group(1))
+        if size:
+            result["page_size_pts"] = [float(size.group(1)), float(size.group(2))]
+    else:
+        result["pdfinfo_status"] = "not_checked"
+    executable = shutil.which("pdffonts")
+    if executable:
+        completed = subprocess.run([executable, str(path)], capture_output=True, text=True, timeout=60, check=False)
+        if completed.returncode != 0:
+            raise RuntimeError(f"pdffonts failed: {(completed.stderr or completed.stdout)[-1000:]}")
+        fonts = []
+        for line in completed.stdout.splitlines():
+            match = re.match(r"^(\S+)\s+.*\s+(yes|no)\s+(yes|no)\s+(yes|no)\s+\d+\s+\d+\s*$", line.strip())
+            if match:
+                fonts.append({"name": match.group(1), "embedded": match.group(2) == "yes",
+                              "subset": match.group(3) == "yes", "unicode": match.group(4) == "yes"})
+        result["fonts"] = fonts
+        result["fonts_status"] = "checked"
+        result["all_fonts_embedded"] = bool(fonts) and all(item["embedded"] for item in fonts)
+        result["pdffonts_returncode"] = 0
+    return result
 
 
 def assert_distinct_paths(named_paths):
@@ -145,7 +222,7 @@ def choose_renderer():
     raise ValueError("no supported SVG renderer; need CairoSVG, Inkscape, or rsvg-convert")
 
 
-def render_one(renderer, source, target, fmt, dpi, timeout):
+def render_one(renderer, source, target, fmt, dpi, timeout, geometry):
     target = Path(target)
     temporary = None
     try:
@@ -188,9 +265,23 @@ def render_one(renderer, source, target, fmt, dpi, timeout):
             raise RuntimeError("renderer produced no nonempty output")
         if fmt == "png":
             dimensions = png_dimensions(temporary)
-            inspection = {"width_px": dimensions[0], "height_px": dimensions[1]}
+            expected = [max(1, round(geometry["width_user"] * dpi / 96)), max(1, round(geometry["height_user"] * dpi / 96))]
+            dimension_match = all(abs(actual - target) <= 1 for actual, target in zip(dimensions, expected))
+            inspection = {"width_px": dimensions[0], "height_px": dimensions[1],
+                          "expected_width_px": expected[0], "expected_height_px": expected[1],
+                          "requested_dpi": dpi, "dimension_matches_requested_dpi": dimension_match}
+            if not dimension_match:
+                raise RuntimeError(f"PNG dimensions {dimensions} do not match SVG canvas at {dpi} dpi; expected approximately {expected}")
         else:
             inspection = pdf_check(temporary)
+            inspection.update(pdf_tool_inspection(temporary))
+            page_size = inspection.get("page_size_pts")
+            if page_size:
+                expected_points = [geometry["width_user"] * 72 / 96, geometry["height_user"] * 72 / 96]
+                inspection["expected_page_size_pts"] = expected_points
+                inspection["page_size_matches_svg"] = all(abs(actual - expected) <= 1 for actual, expected in zip(page_size, expected_points))
+                if not inspection["page_size_matches_svg"]:
+                    raise RuntimeError(f"PDF page size {page_size} pts differs from SVG canvas expectation {expected_points} pts")
         os.replace(temporary, target)
         temporary = None
         return {
@@ -238,7 +329,7 @@ def main():
         targets = [output_dir / f"{basename}.{fmt}" for fmt in formats]
         assert_distinct_paths((("input", source), ("report", report_path),
                                *[(f"{fmt} output", target) for fmt, target in zip(formats, targets)]))
-        preflight_svg(source)
+        geometry = preflight_svg(source)
         input_hash = sha256(source)
         output_dir.mkdir(parents=True, exist_ok=True)
         renderer, available, probe_errors = choose_renderer()
@@ -251,7 +342,7 @@ def main():
             final_result = None
             for candidate in candidates:
                 remaining = args.timeout_seconds - (time.monotonic() - started)
-                result = render_one(candidate, source, output_dir / f"{basename}.{fmt}", fmt, args.dpi, remaining)
+                result = render_one(candidate, source, output_dir / f"{basename}.{fmt}", fmt, args.dpi, remaining, geometry)
                 attempts.append({"renderer": candidate, "status": result["status"], "error": result.get("error")})
                 final_result = result
                 if result["status"] == "complete":
@@ -265,7 +356,7 @@ def main():
         completed_count = sum(item["status"] == "complete" for item in results)
         report = {
             "status": "complete" if completed_count == len(results) else "partial" if completed_count else "failed",
-            "input": str(source), "input_sha256": input_hash,
+            "input": str(source), "input_sha256": input_hash, "svg_geometry": geometry,
             "requested_dpi": args.dpi, "time_budget_seconds": args.timeout_seconds,
             "elapsed_seconds": time.monotonic() - started,
             "selected_renderer": renderer,

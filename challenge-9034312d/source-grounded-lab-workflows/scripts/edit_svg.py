@@ -225,16 +225,23 @@ def main():
                 if other_children:
                     raise ValueError(f"operation {index}: text target has non-tspan children; choose a precise run")
                 if direct_runs:
-                    if len(direct_runs) != len(new_lines):
+                    direct_first_line = bool(element.text and element.text.strip())
+                    if any(child.tail and child.tail.strip() for child in direct_runs):
+                        raise ValueError(f"operation {index}: mixed trailing text requires precise child/run edits")
+                    expected_lines = len(direct_runs) + (1 if direct_first_line else 0)
+                    if expected_lines != len(new_lines):
                         raise ValueError(
-                            f"operation {index}: source has {len(direct_runs)} tspans but replacement has "
-                            f"{len(new_lines)} lines; edit each tspan separately to preserve the original structure"
+                            f"operation {index}: source has {expected_lines} visible text/tspans runs but replacement has "
+                            f"{len(new_lines)} lines; edit each run separately to preserve the original structure"
                         )
-                    for run, line in zip(direct_runs, new_lines):
+                    offset = 1 if direct_first_line else 0
+                    if direct_first_line:
+                        element.text = new_lines[0]
+                    for run, line in zip(direct_runs, new_lines[offset:]):
                         if list(run):
                             raise ValueError(f"operation {index}: nested formatted tspans require ID-addressed child edits")
                         run.text = line
-                    record["text_run_strategy"] = "tspans_preserved"
+                    record["text_run_strategy"] = "direct_text_and_tspans_preserved" if direct_first_line else "tspans_preserved"
                 else:
                     element.text = new_text
                     record["text_run_strategy"] = "direct_text_replacement"
@@ -271,6 +278,15 @@ def main():
         embedded_resources = embed_linked_resources(root, source_path)
         ET.indent(root, space="  ")
         edited = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+        verification_root = ET.fromstring(edited)
+        verification_elements = {element.get("id"): element for element in verification_root.iter() if element.get("id")}
+        for record in records:
+            if record["op"] != "set_text":
+                continue
+            actual_text = re.sub(r"\s+", "", text_content(verification_elements[record["element_id"]]))
+            expected_text = re.sub(r"\s+", "", record["after"])
+            if actual_text != expected_text:
+                raise RuntimeError(f"serialized text verification failed for {record['element_id']}: visible text differs from requested replacement")
         if sha256(source_path.read_bytes()) != original_hash:
             raise RuntimeError("source file changed during editing; refusing success")
         write_atomic(output_path, edited)

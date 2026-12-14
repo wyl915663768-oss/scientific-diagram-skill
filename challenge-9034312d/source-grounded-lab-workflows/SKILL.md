@@ -122,9 +122,13 @@ python3 "$SKILL_DIR/scripts/audit_evidence.py" \
 python3 "$SKILL_DIR/scripts/plot_chart.py" \
   --spec /app/work/chart.spec.json --output /app/output/chart.svg \
   --manifest /app/output/chart-manifest.json
+python3 "$SKILL_DIR/scripts/audit_chart.py" \
+  --evidence /app/work/evidence.json --spec /app/work/chart.spec.json \
+  --svg /app/output/chart.svg --manifest /app/output/chart-manifest.json \
+  --output /app/output/chart-audit.json
 ```
 
-Retain the specification and source data so rerunning updates the chart. Axis titles must carry source units; legend categories, colors, and noncolor encodings must map one-to-one to the data.
+Retain the specification and source data so rerunning updates the chart. Axis titles must carry source units; legend categories, colors, and noncolor encodings must map one-to-one to the data. The independent chart audit is the route-D topology audit and is required again when the chart becomes an abstract panel. Optional scatter `color_field` and `size_field` encode reviewed numeric domains as brightness and marker area with a colorbar and area legend; declare their fields, units, domains, and `visual_channels` in evidence. Do not substitute decorative colors or radii for quantitative mappings.
 
 ### E. Composed single-page graphical abstract
 
@@ -143,15 +147,15 @@ python3 "$SKILL_DIR/scripts/audit_abstract.py" \
   --output /app/output/abstract-audit.json
 ```
 
-The composer embeds nested vector SVG rather than raster screenshots, prefixes XML IDs, preserves child text/paths/metadata, and binds every component and audit by hash. It rejects missing story roles, overlapping/out-of-canvas panels, duplicate semantic IDs, stale components, unsupported external/raster content, and an effective child font below `min_effective_font_size` (default 8 SVG units). Increase the content area or rebuild the child with larger fonts; do not lower the threshold merely to force a pass. The independent abstract audit rechecks story/evidence mappings, child audits, effective font size, chart fields/units/transforms, noncolor category encodings, and final SVG bindings. It does not replace source or rendered inspection.
+The composer embeds nested vector SVG rather than raster screenshots, prefixes XML IDs, preserves child text/paths/metadata, and binds every component and audit by hash. It rejects missing story roles, overlapping/out-of-canvas panels, duplicate semantic IDs, stale components, unsupported external/raster content, overflowing title/claim blocks, and effective child fonts below `min_effective_font_size` (default 8 SVG units). Font measurement covers inheritance, simple CSS classes, inline styles, and common transforms; unknown sizes fail closed. Increase content areas or rebuild children with larger fonts; do not lower the threshold merely to force a pass. The independent abstract audit rechecks story/evidence mappings, child evidence and chart/topology audits, claim geometry, effective font size, chart fields/units/transforms/visual channels, noncolor category encodings, and final SVG bindings. It does not replace source or rendered inspection.
 
 ## 4. Design for scientific inspection
 
 - Use a white background unless requested otherwise. Reserve color for meaningful categories and relations; keep identical semantics visually identical.
 - Separate background, lanes/containers, relations, entities, annotations, ports, and legend into named layers. Keep labels as `<text>`/`<tspan>` and connectors as editable paths.
 - Preserve source labels and qualifiers. Explain abbreviations. Do not imply quantitative scale from schematic sizes or connector lengths. When a calibrated scale is required, use the audited `scale_bar` annotation with value, unit, target, length, and `geometry_mapping`; otherwise record the missing calibration.
-- Declare the data-to-visual mapping before plotting: bar length or line/scatter position must represent the evidenced field; color, marker, and hatch identify only their declared categories. Preserve exact units and transformations. Never encode an unmeasured value through area, brightness, or geometry.
-- Use unique hatches for multi-series bars and unique markers for multi-series line/scatter charts so categories remain distinguishable in grayscale; color cannot be the only category channel. Keep legend order, labels, colors, markers, and hatches synchronized with the data mapping.
+- Declare the data-to-visual mapping before plotting: bar length or line/scatter position must represent the evidenced field; categorical color, marker, and hatch identify only their declared categories. Continuous scatter brightness and area require numeric fields, increasing domains, units, a linear scale record, and a colorbar/area legend. Preserve exact units and transformations. Never encode an unmeasured value through area, brightness, or geometry.
+- Use unique hatches for multi-series bars and unique markers for multi-series line/scatter charts so categories remain distinguishable in grayscale; color cannot be the only category channel. Keep legend order, labels, colors, markers, hatches, colorbars, and area legends synchronized with the data mapping.
 - Show step numbers as distinct editable badges linked to node IDs. Keep main sequence, parallel branches, recycle, and termination distinguishable without relying on color alone.
 - Check final-size readability, spelling, text fit, overlaps, connector attachment, arrowheads, interface pairing, numbering, branches, crossings, panel labels, units, and legend placement.
 - Use the requested installed font or record the actual fallback. Do not convert all text to paths to conceal a font problem.
@@ -172,7 +176,7 @@ python3 "$SKILL_DIR/scripts/export_svg.py" \
   --png --pdf --dpi 300 --timeout-seconds 240 --report /app/output/export-report.json
 ```
 
-Read back the SVG, PNG, and PDF. Use `pdfinfo`/`pdffonts` when available and render the PDF for inspection. Do not claim font embedding, CMYK, EPS/TIFF, effective resolution, or exact page size without a real check. A zero-byte file, renamed bitmap, missing preview, renderer error, or unchecked export is not success. Retain successful artifacts and mark the result partial if another required format fails.
+Read back the SVG, PNG, and PDF. The exporter resolves physical viewport dimensions from absolute root `width`/`height` units (`px`, `pt`, `pc`, `in`, `mm`, `cm`) rather than confusing the `viewBox` coordinate system with physical size; relative viewport units fail closed. It compares PNG pixels with the requested DPI and uses `pdfinfo`/`pdffonts` for page dimensions, actual fonts, and embedding when available; render the PDF for visual inspection too. Explicit `constraints.width/height/font` are checked against the specification, while `constraints.dpi` and `constraints.color_space` require current export/review evidence. A requested-font substitution needs embedded fallback fonts and `visual-review.font_substitution_accepted: true` after inspecting the actual output. Do not claim font embedding, CMYK, EPS/TIFF, effective resolution, or exact page size without a real check. Retain successful artifacts and mark the result partial if another required format or explicit constraint fails. For `formats: ["svg"]`, no PNG/PDF is invented, but the visual review must bind `svg_sha256` to the latest editable source.
 
 ## 6. Close the verification loop
 
@@ -194,7 +198,7 @@ python3 "$SKILL_DIR/scripts/audit_delivery.py" \
   --output /app/output/delivery-audit.json --downgrade-on-error
 ```
 
-The finalizer is idempotent, rejects stale manifests/exports, preserves the original contract and `own16rubric`, and emits `partial` with actionable uncertainty until the latest scientific and visual reviews satisfy the completion gate. Required raster formats come from `evidence.constraints.formats`; a failed required format retains other usable exports and prevents completion. The subsequent delivery audit independently verifies file readability, source/evidence coverage, and JSON-to-artifact hash bindings. With `--downgrade-on-error`, a rejected `complete` claim is atomically changed to `partial` when a parseable SVG remains, otherwise `failed`; correct the artifacts and rerun finalization plus inspection before claiming completion again.
+The finalizer is idempotent, rejects stale manifests/exports, preserves the original contract and `own16rubric`, and emits `partial` with actionable uncertainty until the latest scientific and visual reviews satisfy the completion gate. Required raster formats come from `evidence.constraints.formats`; a failed required format retains other usable exports and prevents completion. Route D supplies `chart-audit.json` as its topology audit; only source-preserving edit deliveries may use `--topology-not-applicable`. Explicit DPI/font/color-space checks also participate in completion, and the delivery audit rederives them from the current evidence ledger rather than trusting result flags. Font matching is exact after normalizing PDF subset prefixes and weight suffixes. The subsequent delivery audit independently verifies file readability, source/evidence coverage, and JSON-to-artifact hash bindings. With `--downgrade-on-error`, a rejected `complete` claim is atomically changed to `partial` when a parseable SVG remains, otherwise `failed`; correct the artifacts and rerun finalization plus inspection before claiming completion again.
 
 For route E, substitute `abstract.spec.json`, `abstract.svg`, `abstract-manifest.json`, and `abstract-audit.json` in the finalizer. Its manifest registers all child entities, interfaces, relations, containers, annotations, and data mappings alongside panel claims; `scientific-review.verified_elements` must cover every registered ID. Retain child specifications, ledgers, manifests, and audits as extra artifacts when the output contract permits. A top-level audit cannot compensate for an omitted child review.
 
@@ -234,6 +238,6 @@ Run the portable regression suite after changing the Skill:
 python3 "$SKILL_DIR/scripts/self_test.py" -v
 ```
 
-It uses temporary synthetic files and covers build/layout, topology, editing, charts, composed abstracts, scale bars, contract/status gates, stale hashes, malformed PNG, renderer failure, and finalization. Passing it does not substitute for actual rendered inspection or establish official-case performance.
+It uses temporary synthetic files and covers build/layout, topology, mixed-text editing, categorical and continuous charts with declared/source-derived domains, composed abstracts, CSS/cascade/effective fonts, long-token claims and badge typography, scale bars, physical canvas/DPI constraints, SVG-only hash-bound review, contract/status gates, stale hashes, malformed PNG, renderer failure, and finalization. Passing it does not substitute for actual rendered inspection or establish official-case performance.
 
 Do not select this Skill solely for statistical analysis, literature review, manuscript writing, publication layout, or artistic image generation. Keep reusable methods in the Skill and all case-specific facts, specifications, and generated outputs in runtime work/output directories.

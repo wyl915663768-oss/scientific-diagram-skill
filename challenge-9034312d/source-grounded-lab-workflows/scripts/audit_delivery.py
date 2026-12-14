@@ -15,6 +15,7 @@ import xml.etree.ElementTree as ET
 import zlib
 
 from init_result import contract_fields
+from svg_font import normalized_font_name
 
 ARTIFACT_EXTENSIONS = {".svg", ".png", ".pdf", ".json", ".csv", ".tsv", ".pptx", ".odp", ".eps", ".tif", ".tiff"}
 VALID_STATUS = {"complete", "partial", "blocked", "failed", "in_progress"}
@@ -308,6 +309,68 @@ def main():
                     errors.append(f"complete result lacks a structured {check_name} check")
                 elif check.get("status") not in {"passed", "not_applicable"}:
                     errors.append(f"complete result has unpassed {check_name} check")
+            declared_constraints = {}
+            if isinstance(result.get("artifacts"), dict):
+                evidence_reference = result["artifacts"].get("evidence_ledger")
+                if isinstance(evidence_reference, dict):
+                    evidence_reference = evidence_reference.get("path")
+                if isinstance(evidence_reference, str):
+                    evidence_path = Path(evidence_reference)
+                    if not evidence_path.is_absolute():
+                        evidence_path = result_path.parent / evidence_path
+                    try:
+                        evidence_payload = json.loads(evidence_path.resolve().read_text(encoding="utf-8"))
+                        if isinstance(evidence_payload.get("constraints"), dict):
+                            declared_constraints = evidence_payload["constraints"]
+                    except (OSError, ValueError, TypeError):
+                        pass
+            export_check_for_quality = result["checks"].get("export", {})
+            quality_formats = export_check_for_quality.get("required_formats", []) if isinstance(export_check_for_quality, dict) else []
+            requested_dpi = declared_constraints.get("dpi", declared_constraints.get("resolution_dpi"))
+            constraint_required = {
+                "font": bool(declared_constraints.get("font")),
+                "resolution": requested_dpi is not None and "png" in quality_formats,
+                "color_space": bool(declared_constraints.get("color_space"))
+            }
+            for check_name in ("font", "resolution", "color_space"):
+                check = result["checks"].get(check_name)
+                required = constraint_required[check_name] or (isinstance(check, dict) and bool(check.get("required")))
+                if not isinstance(check, dict):
+                    if required:
+                        errors.append(f"complete result lacks required {check_name} quality check")
+                    continue
+                if required and check.get("required") is not True:
+                    errors.append(f"complete result does not mark declared {check_name} constraint as required")
+                allowed = {"passed"}
+                if check_name == "font":
+                    allowed.add("passed_with_fallback")
+                if check_name == "resolution" and "png" not in quality_formats:
+                    allowed.add("not_applicable")
+                if required and check.get("status") not in allowed:
+                    errors.append(f"complete result has unverified required {check_name} constraints")
+                if required and check_name == "font":
+                    actual_names = check.get("actual") if isinstance(check.get("actual"), list) else []
+                    requested_name = declared_constraints.get("font", check.get("requested"))
+                    if not actual_names:
+                        errors.append("complete font check lacks actual font names")
+                    if normalized_font_name(check.get("requested")) != normalized_font_name(requested_name):
+                        errors.append("complete font check requested family differs from evidence")
+                    exact_match = any(normalized_font_name(name) == normalized_font_name(requested_name) for name in actual_names)
+                    if check.get("status") == "passed" and not exact_match:
+                        errors.append("complete font check claims a pass without the requested font family")
+                if required and check_name == "font" and check.get("status") == "passed_with_fallback" and check.get("fallback_accepted_by_visual_review") is not True:
+                    errors.append("font fallback lacks explicit visual-review acceptance")
+                if required and check_name == "resolution" and check.get("status") == "passed":
+                    if not isinstance(check.get("inspection"), dict) or check["inspection"].get("dimension_matches_requested_dpi") is not True:
+                        errors.append("complete resolution check lacks verified PNG dimensions")
+                    try:
+                        if abs(float(check.get("requested_dpi")) - float(requested_dpi)) > 1e-6:
+                            errors.append("complete resolution check DPI differs from evidence")
+                    except (TypeError, ValueError):
+                        errors.append("complete resolution check lacks a numeric requested DPI")
+                if required and check_name == "color_space" and check.get("status") == "passed":
+                    if str(check.get("actual", "")).casefold() != str(declared_constraints.get("color_space", "")).casefold():
+                        errors.append("complete color-space check differs from evidence")
         if status == "complete":
             unresolved = [item for item in result.get("uncertainty", [])
                           if not isinstance(item, dict) or not item.get("resolved")]
@@ -422,7 +485,9 @@ def main():
                     continue
                 references = collect_artifacts(result.get(field), field)
                 if not references:
-                    errors.append(f"complete contract field {field} has no artifact reference")
+                    export_check = result.get("checks", {}).get("export", {}) if isinstance(result.get("checks"), dict) else {}
+                    if field != "exports" or export_check.get("required_formats") != []:
+                        errors.append(f"complete contract field {field} has no artifact reference")
                 for label, raw_path, _ in references:
                     reference = Path(raw_path)
                     if not reference.is_absolute():
@@ -436,6 +501,29 @@ def main():
             elif not isinstance(declared_required, list) or any(fmt not in {"png", "pdf"} for fmt in declared_required):
                 errors.append("checks.export.required_formats must be an array containing only png/pdf")
                 declared_required = ["png", "pdf"]
+            if not declared_required:
+                editable_hash = None
+                visual_review_path = None
+                for label, raw_path, _ in artifacts:
+                    reference = Path(raw_path)
+                    if not reference.is_absolute():
+                        reference = result_path.parent / reference
+                    reference = reference.resolve()
+                    if label in {"editable_source", "artifacts.editable_source"}:
+                        editable_hash = artifact_hashes.get(str(reference))
+                    elif label in {"visual_review_report", "artifacts.visual_review_report"}:
+                        visual_review_path = reference
+                if not editable_hash:
+                    errors.append("SVG-only complete result lacks a readable editable-source hash")
+                if visual_review_path is None:
+                    errors.append("SVG-only complete result lacks a visual-review report")
+                else:
+                    try:
+                        visual_review = json.loads(visual_review_path.read_text(encoding="utf-8"))
+                        if visual_review.get("svg_sha256") != editable_hash:
+                            errors.append("SVG-only visual review is not bound to the current editable SVG")
+                    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+                        errors.append(f"SVG-only visual review cannot be read: {exc}")
             required_suffixes = [(".svg", "editable SVG")] + [
                 (f".{fmt}", f"{fmt.upper()} export") for fmt in declared_required if fmt in {"png", "pdf"}
             ]
