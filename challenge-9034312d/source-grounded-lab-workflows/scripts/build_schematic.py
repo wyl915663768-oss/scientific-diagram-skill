@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import platform
 import re
 import sys
@@ -24,6 +25,16 @@ ET.register_namespace("xlink", XLINK)
 
 def sha256_bytes(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def assert_distinct_paths(named_paths):
+    resolved = [(name, Path(path).resolve()) for name, path in named_paths]
+    for index, (first_name, first_path) in enumerate(resolved):
+        for second_name, second_path in resolved[index + 1:]:
+            if first_path == second_path:
+                raise ValueError(f"{first_name} and {second_name} must be distinct paths")
+            if first_path.exists() and second_path.exists() and os.path.samefile(first_path, second_path):
+                raise ValueError(f"{first_name} and {second_name} refer to the same file")
 
 
 def load_json(path):
@@ -376,6 +387,7 @@ def build(spec):
             "id": f"edge-{edge['id']}", "d": path_data, "fill": "none",
             "stroke": color, "stroke-width": fmt(edge["stroke_width"]),
             "stroke-linecap": "round", "data-relation": relation,
+            "data-relation-id": edge["id"],
             "data-from": edge["from"], "data-to": edge["to"],
             "data-source-ids": " ".join(edge["source_ids"]),
             "aria-label": f"{source['label']} {relation} {target['label']}"
@@ -458,6 +470,10 @@ def build(spec):
 
     ET.indent(root, space="  ")
     xml_bytes = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    emitted_ids = [element.get("id") for element in ET.fromstring(xml_bytes).iter() if element.get("id")]
+    duplicates = sorted({item for item in emitted_ids if emitted_ids.count(item) > 1})
+    if duplicates:
+        raise ValueError(f"generated SVG contains duplicate IDs: {duplicates[:20]}")
     return xml_bytes, warnings
 
 
@@ -468,16 +484,20 @@ def main():
     parser.add_argument("--manifest", required=True)
     args = parser.parse_args()
     try:
-        spec, spec_raw = load_json(args.spec)
+        spec_path = Path(args.spec).resolve()
+        output = Path(args.output).resolve()
+        manifest_path = Path(args.manifest).resolve()
+        assert_distinct_paths((("specification", spec_path), ("output", output), ("manifest", manifest_path)))
+        spec, spec_raw = load_json(spec_path)
         xml_bytes, warnings = build(spec)
-        output = Path(args.output)
-        manifest_path = Path(args.manifest)
+        if sha256_bytes(spec_path.read_bytes()) != sha256_bytes(spec_raw):
+            raise ValueError("specification changed during build; refusing success")
         output.parent.mkdir(parents=True, exist_ok=True)
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
         output.write_bytes(xml_bytes)
         manifest = {
             "status": "complete",
-            "specification": str(args.spec),
+            "specification": str(spec_path),
             "spec_sha256": sha256_bytes(spec_raw),
             "editable_source": str(output),
             "svg_sha256": sha256_bytes(xml_bytes),

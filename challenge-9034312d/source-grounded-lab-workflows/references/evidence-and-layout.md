@@ -44,7 +44,7 @@ Create one case-specific `/app/work/evidence.json`. Arrays and nulls are preferr
       "relation_id": "flow-1",
       "subject": "pump-1",
       "object": "reactor-1",
-      "type": "material | energy | signal | assembly | dependency | waste | recycle | activation | inhibition | association | transition | transport | causal",
+      "type": "material | energy | signal | assembly | dependency | waste | recycle | activation | inhibition | association | transition | transport | causal | containment | parallel",
       "directed": true,
       "from_interface": "pump-1.outlet",
       "to_interface": "reactor-1.inlet",
@@ -73,7 +73,10 @@ Create one case-specific `/app/work/evidence.json`. Arrays and nulls are preferr
     "color_space": null,
     "other": []
   },
-  "issues": []
+  "issues": [
+    {"kind": "ambiguous_source", "element_ids": ["flow-1"], "detail": "actual ambiguity",
+     "impact": "affected claim or output", "resolution": "source or decision needed", "resolved": false}
+  ]
 }
 ```
 
@@ -94,7 +97,7 @@ Create one case-specific `/app/work/evidence.json`. Arrays and nulls are preferr
 - **Direction:** relation `A -> B` stores A as subject/from and B as object/to. The marker belongs at B. Validate both metadata and final pixels.
 - **Interface:** physical assembly establishes connectivity, not automatically material direction. A flow needs evidence for its endpoints and direction.
 - **Sequence:** source numbering is data. Preserve it exactly, including intentional branches or non-contiguous numbers. Sequence is not molecular activation.
-- **Hierarchy:** membership uses a container/lane. Parallel alternatives, stages, subsystems, compartments, and complexes need distinct visual structures.
+- **Hierarchy:** membership uses a container/lane. A `containment` relation points from a declared lane/group ID to an entity ID and must match `node.lane` or `groups[].contains`; it is not an edge. A `parallel` relation connects two declared entities, implies no causal arrow, and requires rendered inspection of same-level branch structure. Stages, subsystems, compartments, and complexes need distinct visual structures.
 - **Sign:** activation and inhibition are different relations. A downward expression change alone does not prove direct inhibition.
 - **Scope:** condition-specific relations retain their conditions and qualifiers when omission would mislead.
 - **Loops:** recycle or feedback must have an evidenced target and explicit return geometry. Do not infer a loop to balance a layout.
@@ -115,7 +118,7 @@ Create one case-specific `/app/work/evidence.json`. Arrays and nulls are preferr
 
 ## Evidence-to-specification audit
 
-Run `audit_evidence.py` before building. It checks declared source identity/hash, entity and relation coverage, endpoints, direction, interfaces, and chart mappings. Omitted required entities, relations, or interfaces fail; optional omissions remain visible as warnings and may carry an `exclusion_reason`. Chart `source_ids` must identify the exact source record for `spec.data`, not merely any declared source. The audit cannot decide whether the interpretation is scientifically correct; that requires reading the cited source.
+Run `audit_evidence.py` before building. It checks declared source identity/hash, entity and relation coverage, endpoints, direction, interfaces, containment membership, parallel endpoints, and chart mappings. Omitted required entities, relations, or interfaces fail; optional omissions remain visible as warnings and may carry an `exclusion_reason`. Chart `source_ids` must identify the exact source record for `spec.data`, not merely any declared source. An inferred displayed element requires an unresolved issue and a qualified/nonmaterial treatment; a resolved issue does not excuse a new inference. The audit cannot decide whether the interpretation is scientifically correct; that requires reading the cited source.
 
 Every displayed scientific node and edge must map to exactly one ledger item. Lane and group IDs are layout containers and need their own sources but need not duplicate an entity. Navigational annotations may lack evidence; scientific annotations may not.
 

@@ -10,7 +10,7 @@ import sys
 from collections import defaultdict, deque
 from pathlib import Path
 
-from build_route import center, resolve_port, segment_enters_node
+from build_route import assert_distinct_paths, center, resolve_port, segment_enters_node
 
 
 def sha256_bytes(data):
@@ -142,6 +142,9 @@ def main():
     args = parser.parse_args()
     try:
         source_path = Path(args.spec).resolve()
+        output = Path(args.output).resolve()
+        report_path = Path(args.report).resolve()
+        assert_distinct_paths((("specification", source_path), ("output", output), ("report", report_path)))
         raw = source_path.read_bytes()
         original = json.loads(raw.decode("utf-8"))
         spec = copy.deepcopy(original)
@@ -223,8 +226,8 @@ def main():
             if generated:
                 edge["waypoints"] = [[round(x, 3), round(y, 3)] for x, y in waypoints]
             edge_records.append({"edge_id": edge["id"], "generated_waypoints": edge.get("waypoints", []) if generated else []})
-        output = Path(args.output).resolve()
-        report_path = Path(args.report).resolve()
+        if sha256_bytes(source_path.read_bytes()) != sha256_bytes(raw):
+            raise ValueError("input specification changed during layout; refusing success")
         output.parent.mkdir(parents=True, exist_ok=True)
         report_path.parent.mkdir(parents=True, exist_ok=True)
         serialized = (json.dumps(spec, ensure_ascii=False, indent=2) + "\n").encode("utf-8")

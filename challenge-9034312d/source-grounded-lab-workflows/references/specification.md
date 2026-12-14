@@ -94,7 +94,7 @@ Supported kinds and default encodings:
 
 If `legend` is supplied, it must contain every used edge kind exactly once and no unused kind. If omitted, default labels are generated for exactly the used kinds. A custom `edge.color` must be consistent across all edges of that kind; the legend uses the actual color and the route audit compares both encodings. Reserve canvas space below/around the topology for the legend.
 
-The manifest records specification/SVG hashes, runtime, sources, entities, interfaces, steps, relations, actual endpoints, waypoints, legend, and layout warnings. The independent route audit rejects missing/extra nodes or edges, changed labels, reversed endpoints, missing target markers, assembly arrows, interface mismatches, incorrect port/edge coordinates (including diamond boundaries), node-interior crossings, step-number changes, stale manifests, and legend mismatches.
+The manifest records specification/SVG hashes, runtime, sources, entities, interfaces, steps, relations, actual endpoints, waypoints, legend, and layout warnings. Generated edges carry both `data-relation` (encoding kind) and `data-relation-id` (stable evidence ID); ports carry `data-interface-id`. The independent route audit compares these IDs and rejects missing/extra nodes or edges, changed labels, reversed endpoints, missing target markers, assembly arrows, interface mismatches, incorrect port/edge coordinates (including diamond boundaries), node-interior crossings, step-number changes, duplicate generated IDs, stale manifests, and legend mismatches. Layout/build inputs, outputs, and reports must be distinct files, including hardlink aliases; a source hash change during processing fails.
 
 ## 2. Generic mechanism/relationship specification
 
@@ -135,7 +135,7 @@ The manifest records specification/SVG hashes, runtime, sources, entities, inter
 
 Node shapes are `rounded_rect`, `rect`, `ellipse`, and `process`. Relations are `activation`, `inhibition`, `association`, `transition`, `transport`, and `causal`. Activation/causal/transition use directed arrows; inhibition uses a terminal perpendicular bar; association is nondirected; transport uses an open arrow. Containment uses `groups[].contains` and `nodes[].group`, not an edge.
 
-Every group, node, edge, and scientific annotation needs declared sources. Panel/navigation annotations may omit evidence. Labels may contain `\n`. Optional edge fields include `label`, `color`, `stroke_width`, `curve`, and `label_offset`. Colors must be consistent within each relation kind, and legend lines/markers use the actual relation color. The legend must contain every used relation exactly once and no unused relation. Run `audit_schematic.py` after building to check final labels, containment, annotations, endpoints, straight/quadratic path coordinates, semantic markers, colors, legend coverage, and manifest hashes; `audit_route.py` is only for the apparatus/route schema.
+Every group, node, edge, and scientific annotation needs declared sources. Panel/navigation annotations may omit evidence. Labels may contain `\n`. Optional edge fields include `label`, `color`, `stroke_width`, `curve`, and `label_offset`. Colors must be consistent within each relation kind, and legend lines/markers use the actual relation color. The legend must contain every used relation exactly once and no unused relation. Generated edges carry `data-relation-id` in addition to relation-kind metadata. Run `audit_schematic.py` after building to check final labels, containment, annotations, endpoints, straight/quadratic path coordinates, semantic markers, colors, legend coverage, duplicate generated IDs, and manifest hashes; `audit_route.py` is only for the apparatus/route schema.
 
 ## 3. Existing SVG edit operations
 
@@ -164,7 +164,7 @@ Every operation needs a reason. Scientific operations require nonempty source ID
 
 Local linked artwork in SVG `image`, `use`, or `feImage` elements is resolved against the original SVG directory and embedded as a data URI, with its path/hash recorded in the manifest. Missing resources, remote references, external fragments, and resources over 50 MB fail rather than producing a relocated figure with broken links. Existing data URIs and internal `#id` references are retained. Inspect the relocated render because embedded raster artwork remains only partly editable.
 
-For a scientific label change, verify the whole visible text, including nested `tspan` content, in the final render. If an input uses complex positioned text runs, select the exact run or reconstruct only that label while preserving its anchors; do not accidentally delete sibling labels.
+For a scientific label change, verify the whole visible text, including nested `tspan` content, in the final render. Existing multiline `tspan` runs retain their number, positions, and formatting; replacement text must contain the same number of lines or the edit fails. For other complex positioned text runs, select the exact run or reconstruct only that label while preserving its anchors; do not accidentally delete sibling labels. Source/operation/output/manifest aliases are rejected, writes are atomic, and any source/specification hash change during processing fails.
 
 ## 4. Chart specification
 
@@ -191,7 +191,7 @@ For a scientific label change, verify the whole visible text, including nested `
 }
 ```
 
-CSV, TSV, and JSON arrays of row objects are accepted. `category` is optional for one series. Declared categories must exactly match observed categories. Numeric fields must be finite; missing/non-numeric values fail rather than being imputed. No aggregation is performed. Bar charts allow at most one row per x value within each series; repeated rows fail instead of being silently averaged.
+CSV, TSV, and JSON arrays of row objects are accepted. `category` is optional for one series. Declared categories must exactly match observed categories and their array order controls series order. Numeric fields must be finite; missing/non-numeric values and null/blank category or categorical x values fail rather than being imputed. Duplicate CSV/TSV headers, nonunique category labels, and duplicate color/marker pairs fail. No aggregation is performed. Bar charts allow at most one row per x value within each series; repeated rows fail instead of being silently averaged.
 
 Matplotlib retains editable SVG text. The manifest records data/specification hashes, field mapping, categories, row count, runtime versions, and the absence of transformations. The common SVG exporter is preferred for final PNG/PDF so the same source is checked across formats.
 
@@ -199,9 +199,9 @@ Matplotlib retains editable SVG text. The manifest records data/specification ha
 
 ```bash
 python3 scripts/export_svg.py --input figure.svg --output-dir . \
-  --basename figure --png --pdf --dpi 300 --report export-report.json
+  --basename figure --png --pdf --dpi 300 --timeout-seconds 240 --report export-report.json
 ```
 
-Automatic renderer order is CairoSVG, Inkscape, then `rsvg-convert`. `SVG_RENDERER=cairosvg|inkscape|rsvg-convert` selects one explicitly. Explicit Inkscape/`rsvg-convert` selection does not import CairoSVG. During automatic detection, a broken/missing CairoSVG is recorded and another renderer can be used. An explicitly unavailable renderer fails rather than silently falling back.
+Automatic renderer order is CairoSVG, Inkscape, then `rsvg-convert`. `SVG_RENDERER=cairosvg|inkscape|rsvg-convert` selects one explicitly. Explicit Inkscape/`rsvg-convert` selection does not import CairoSVG. During automatic detection, a broken/missing CairoSVG is recorded and another renderer can be used. An explicitly unavailable renderer fails rather than silently falling back. `--timeout-seconds` is a total budget across formats and fallback attempts (default 240, maximum 600); a renderer that succeeded for one format is tried first for the next. Input/output/report aliases are rejected, and an input hash change during export fails.
 
-The report records actual commands/versions, return codes, sizes, hashes, PNG dimensions, PDF structure, probe errors, and export errors. DPI is only a rasterization parameter. Font embedding, CMYK/ICC, EPS/TIFF, and exact journal dimensions require separate actual checks.
+The report records actual commands/versions, return codes, sizes, hashes, strict PNG dimensions/CRC/IEND checks, PDF structure, probe errors, and export errors. Some successful formats are retained with `partial` status; no successful format yields `failed`. DPI is only a rasterization parameter. Font embedding, CMYK/ICC, EPS/TIFF, and exact journal dimensions require separate actual checks.

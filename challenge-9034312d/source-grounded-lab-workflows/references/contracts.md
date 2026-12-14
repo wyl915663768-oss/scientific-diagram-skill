@@ -84,7 +84,7 @@ Merge the original contract with this common shape rather than replacing it:
     "evidence": {"status": "passed", "report": "evidence-audit.json"},
     "topology": {"status": "passed", "report": "route-audit.json"},
     "structural": {"status": "external", "report": "delivery-audit.json"},
-    "export": {"status": "passed", "report": "export-report.json"},
+    "export": {"status": "passed", "report": "export-report.json", "required_formats": ["png", "pdf"]},
     "font": {"status": "not_checked", "detail": "pdffonts unavailable"},
     "color_space": {"status": "not_checked"}
   },
@@ -106,7 +106,8 @@ Each limitation must be machine-readable and actionable:
   "element_ids": ["R2"],
   "detail": "what is missing, ambiguous, or failed",
   "impact": "which required output or claim is limited",
-  "resolution": "source, decision, tool, or confirmation needed"
+  "resolution": "source, decision, tool, or confirmation needed",
+  "resolved": false
 }
 ```
 
@@ -126,13 +127,14 @@ Each limitation must be machine-readable and actionable:
 4. all required entities, interfaces, relations, steps, values, units, groups, legends, and labels checked against evidence;
 5. a visual check of the latest rendered output unless explicitly excused;
 6. source, change, mapping, and check records matching final artifact hashes;
-7. no unresolved material limitation.
+7. the independent delivery audit reports `status: "passed"` and `delivery_complete: true`;
+8. no unresolved material limitation.
 
 Otherwise use `partial`, `blocked`, or `failed` and explain the precise limit. Structural audits may pass for a partial result; this does not upgrade its status.
 
 ## Automatic finalization and hash-bound reviews
 
-`finalize_result.py` derives artifact paths/hashes, sources, element mappings, data mappings, edit changes, and check states from actual files. It copies external specifications/evidence/reviews into the result directory, preserves the case contract and `own16rubric`, rejects stale manifests or export hashes, and is idempotent. Inspect custom fields whose contract semantics cannot be inferred. Use `--topology-not-applicable` only for chart/edit deliveries that have no route/schematic topology audit. The script never performs scientific or visual judgment.
+`finalize_result.py` derives artifact paths/hashes, sources, element mappings, data mappings, edit changes, and check states from actual files. It copies external specifications/evidence/reviews into the result directory, preserves the case contract and `own16rubric`, rejects stale manifests or export hashes, and is idempotent. Required PNG/PDF formats are derived from `evidence.constraints.formats` and recorded in `checks.export.required_formats`; missing or failed required exports retain successful files but force a noncomplete status. Inspect custom fields whose contract semantics cannot be inferred. Use `--topology-not-applicable` only for chart/edit deliveries that have no route/schematic topology audit. For an edit manifest containing `operations_sha256`, include the actual operations file with `--extra-artifact edit_operations=/app/work/edits.json`; the complete delivery audit requires that hash to resolve to a declared current artifact. The script never performs scientific or visual judgment.
 
 A scientific review binds its result to the exact resolved specification and editable SVG, and lists every verified entity, interface, relation, data mapping, lane/group, and scientific annotation:
 
@@ -158,6 +160,8 @@ A visual review binds inspection to both final export hashes:
 ```
 
 Missing reviews, unverified elements/data mappings, unresolved evidence-ledger issues, stale review/audit hashes, failed audits, missing exports, and unresolved manual uncertainty produce `partial` with actionable entries. A report's machine status is not a substitute for these reviews. `checks.structural` remains `external` with a `delivery-audit.json` pointer because the independent structural verdict is produced after finalization; it is not represented as passed before that audit exists. Run `audit_delivery.py` after every finalization and rerun finalization after any artifact or specification change.
+
+The delivery audit validates strict PNG chunk CRC/IEND structure and uses `pdftoppm` to render the first PDF page when available; unavailable inspection tools are reported as `not_checked`, never as passes. It also requires complete sources/evidence to have actual locators and hashes, checks SVG semantic IDs against evidence records, and verifies that specification/SVG/export/review hashes inside JSON reports resolve to current declared artifacts. `blocked` and `failed` results may have no figure artifacts. Use `--downgrade-on-error` to atomically replace a rejected `complete` status with `partial` if a parseable SVG remains or `failed` otherwise; the audit writes an actionable uncertainty and still exits nonzero. After corrections, rerun finalization to clear generated audit uncertainty and produce fresh review bindings.
 
 ## GitHub metadata
 

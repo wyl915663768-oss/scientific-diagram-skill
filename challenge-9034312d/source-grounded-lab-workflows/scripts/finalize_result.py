@@ -5,8 +5,10 @@ import argparse
 import copy
 import hashlib
 import json
+import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 from init_result import contract_fields
@@ -14,6 +16,20 @@ from init_result import contract_fields
 
 def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def atomic_write_json(path, payload):
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=Path(path).parent,
+                                         prefix=Path(path).name + ".", suffix=".tmp", delete=False) as handle:
+            temporary = Path(handle.name)
+            json.dump(payload, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None and temporary.exists():
+            temporary.unlink()
 
 
 def load_json(path, required=True):
@@ -38,13 +54,28 @@ def relative_path(path, base):
         return str(path)
 
 
-def copy_into(path, base, preferred_name):
+def copy_into(path, base, preferred_name, protected=None):
     source = Path(path).resolve()
     if not source.is_file():
         raise ValueError(f"artifact is missing: {source}")
     target = source if base in source.parents else base / preferred_name
+    if protected is not None and target == Path(protected).resolve():
+        raise ValueError(f"artifact copy would overwrite or self-declare the active result: {target}")
     if source != target:
-        shutil.copy2(source, target)
+        if target.exists() and os.path.samefile(source, target):
+            raise ValueError(f"source and target refer to the same file: {source}")
+        before = sha256(source)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=target.parent, prefix=target.name + ".", suffix=".tmp", delete=False) as handle:
+                temporary = Path(handle.name)
+            shutil.copy2(source, temporary)
+            if sha256(source) != before or sha256(temporary) != before:
+                raise ValueError(f"artifact changed during copy: {source}")
+            os.replace(temporary, target)
+        finally:
+            if temporary is not None and temporary.exists():
+                temporary.unlink()
     return target
 
 
@@ -113,8 +144,8 @@ def main():
         if source_path.suffix.lower() != ".svg" or not source_path.is_file():
             raise ValueError("editable source must be an existing SVG")
         source_hash = sha256(source_path)
-        spec_copy = copy_into(spec_path, base, "figure.spec.json")
-        evidence_copy = copy_into(Path(args.evidence), base, "evidence.json")
+        spec_copy = copy_into(spec_path, base, "figure.spec.json", protected=result_path)
+        evidence_copy = copy_into(Path(args.evidence), base, "evidence.json", protected=result_path)
         spec_hash = sha256(spec_copy)
         evidence_hash = sha256(evidence_copy)
         manifests = []
@@ -127,21 +158,39 @@ def main():
                 raise ValueError(f"stale edit manifest: {manifest_path}")
             if manifest.get("spec_sha256") and manifest["spec_sha256"] != sha256(spec_path):
                 raise ValueError(f"manifest specification is stale: {manifest_path}")
-            manifests.append(copy_into(manifest_path, base, manifest_path.name))
+            manifests.append(copy_into(manifest_path, base, manifest_path.name, protected=result_path))
         export_report = load_json(args.export_report, required=False)
         exports = []
+        export_failures = []
+        constraints = evidence.get("constraints", {})
+        declared_formats = constraints.get("formats", []) if isinstance(constraints, dict) else []
+        required_formats = {str(fmt).lower().lstrip(".") for fmt in declared_formats} & {"png", "pdf"} if isinstance(declared_formats, list) else set()
         if export_report:
             if export_report.get("input_sha256") != source_hash:
                 raise ValueError("export report does not match the current editable source")
             for item in export_report.get("exports", []):
                 path = Path(item["path"]).resolve()
+                fmt = item.get("format", path.suffix.lstrip("."))
                 if item.get("status") != "complete" or not path.is_file() or path.stat().st_size == 0:
-                    raise ValueError(f"required export is incomplete: {path}")
+                    export_failures.append({
+                        "format": fmt,
+                        "detail": item.get("error") or f"export is incomplete or missing: {path}"
+                    })
+                    continue
                 if item.get("sha256") and item["sha256"] != sha256(path):
                     raise ValueError(f"export hash is stale: {path}")
-                retained = copy_into(path, base, f"figure.{item['format']}")
-                exports.append({"format": item["format"], **artifact_record(retained, base), "renderer": item.get("renderer")})
-            manifests.append(copy_into(Path(args.export_report), base, Path(args.export_report).name))
+                retained = copy_into(path, base, f"figure.{fmt}", protected=result_path)
+                exports.append({"format": fmt, **artifact_record(retained, base), "renderer": item.get("renderer")})
+            if export_report.get("status") != "complete" and not export_report.get("exports"):
+                export_failures.append({"format": "all", "detail": export_report.get("error", "export did not complete")})
+            manifests.append(copy_into(Path(args.export_report), base, Path(args.export_report).name, protected=result_path))
+        if not required_formats and export_report:
+            required_formats = {str(item.get("format", "")).lower() for item in export_report.get("exports", [])} & {"png", "pdf"}
+        successful_formats = {item["format"] for item in exports}
+        failed_formats = {item["format"] for item in export_failures}
+        for fmt in sorted(required_formats - successful_formats - failed_formats):
+            export_failures.append({"format": fmt, "detail": f"required {fmt.upper()} export is absent from the export report"})
+        export_passed = bool(exports) and required_formats <= successful_formats and not export_failures and bool(export_report) and export_report.get("status") == "complete"
         evidence_audit = load_json(args.evidence_audit, required=False)
         topology_audit = load_json(args.topology_audit, required=False)
         if args.topology_not_applicable and args.topology_audit:
@@ -159,16 +208,18 @@ def main():
         for label, path in (("evidence", args.evidence_audit), ("topology", args.topology_audit),
                             ("visual_review", args.visual_review), ("scientific_review", args.scientific_review)):
             if path:
-                copied = copy_into(Path(path), base, Path(path).name)
+                copied = copy_into(Path(path), base, Path(path).name, protected=result_path)
                 audits.append(relative_path(copied, base))
                 artifacts[f"{label}_report"] = relative_path(copied, base)
         for export in exports:
             artifacts[f"preview_{export['format']}"] = export["path"]
+        artifacts["delivery_audit"] = "delivery-audit.json"
+        audits.append("delivery-audit.json")
         for assignment in args.extra_artifact:
             role, separator, raw_path = assignment.partition("=")
             if not separator or not role:
                 raise ValueError("--extra-artifact must be ROLE=PATH")
-            copied = copy_into(Path(raw_path), base, Path(raw_path).name)
+            copied = copy_into(Path(raw_path), base, Path(raw_path).name, protected=result_path)
             artifacts[role] = relative_path(copied, base)
         artifacts["audits"] = audits
 
@@ -188,6 +239,8 @@ def main():
             used_for = []
             for collection, key in (("entities", "entity_id"), ("relations", "relation_id"), ("interfaces", "interface_id")):
                 used_for.extend(item[key] for item in evidence.get(collection, []) if source_id in item.get("source_ids", []))
+            used_for.extend(item["element_id"] for item in evidence.get("data_mappings", [])
+                            if item.get("element_id") and source_id in item.get("source_ids", []))
             record = {
                 "source_id": source_id, "path": str(resolved) if resolved else raw_path,
                 "version": source.get("version"),
@@ -231,7 +284,12 @@ def main():
                 "locator": "scientific annotation in resolved specification",
                 "verification": "mapped in evidence; final comparison not supplied", "status": "mapped"
             })
-        verified_elements = set(scientific.get("verified_elements", []))
+        raw_verified = scientific.get("verified_elements", [])
+        if not isinstance(raw_verified, list) or any(not isinstance(item, str) or not item for item in raw_verified):
+            raise ValueError("scientific review verified_elements must be an array of nonempty IDs")
+        if len(raw_verified) != len(set(raw_verified)):
+            raise ValueError("scientific review verified_elements contains duplicate IDs")
+        verified_elements = set(raw_verified)
         for record in element_records:
             if record["element_id"] in verified_elements:
                 record["status"] = "verified"
@@ -264,11 +322,12 @@ def main():
                          "report": artifacts.get("topology_report")},
             "structural": {"status": "external", "report": "delivery-audit.json",
                            "detail": "Independent structural verdict is produced after finalization"},
-            "export": {"status": ("passed" if export_report.get("status") == "complete" and exports else export_report.get("status", "not_checked")) if export_report else "not_checked",
-                       "report": relative_path(Path(args.export_report).resolve(), base) if export_report else None}
+            "export": {"status": "passed" if export_passed else (export_report.get("status", "not_checked") if export_report else "not_checked"),
+                       "report": relative_path(Path(args.export_report).resolve(), base) if export_report else None,
+                       "required_formats": sorted(required_formats)}
         })
 
-        manual_uncertainty = [item for item in result.get("uncertainty", []) if item.get("origin") not in {"finalize_result", "evidence_ledger"}]
+        manual_uncertainty = [item for item in result.get("uncertainty", []) if item.get("origin") not in {"finalize_result", "evidence_ledger", "audit_delivery"}]
         for issue in evidence.get("issues", []):
             if issue.get("resolved") or issue.get("status") == "resolved":
                 continue
@@ -285,6 +344,9 @@ def main():
                               "resolution": resolution, "origin": "finalize_result"})
         if not exports:
             limit("capability_failure", "No complete PNG/PDF exports are recorded", "Run export_svg.py with the required formats")
+        for failure in export_failures:
+            limit("capability_failure", f"{str(failure['format']).upper()} export did not complete: {failure['detail']}",
+                  "Resolve the reported renderer/export failure, rerun export, and inspect the new file")
         required_audits = [("evidence", evidence_audit)] if args.topology_not_applicable else [("evidence", evidence_audit), ("topology", topology_audit)]
         for name, report in required_audits:
             if not report or report.get("status") != "passed":
@@ -301,6 +363,14 @@ def main():
             limit("other", "Scientific review is not bound to the current specification hash", "Review the regenerated specification and record spec_sha256")
         elif scientific.get("svg_sha256") != source_hash:
             limit("other", "Scientific review is not bound to the current editable SVG hash", "Review the current SVG and record svg_sha256")
+        known_elements = {record["element_id"] for record in element_records}
+        unknown_verified = sorted(verified_elements - known_elements)
+        if unknown_verified:
+            automatic.append({"kind": "other", "element_ids": unknown_verified,
+                              "detail": "Scientific review contains IDs absent from the final evidence/specification",
+                              "impact": "completion status remains partial",
+                              "resolution": "Review the current element IDs and remove stale or unknown IDs",
+                              "origin": "finalize_result"})
         missing_verification = [record["element_id"] for record in element_records if record["status"] != "verified"]
         if missing_verification:
             automatic.append({"kind": "other", "element_ids": missing_verification, "detail": "Elements lack final scientific verification",
@@ -310,7 +380,7 @@ def main():
         if visual.get("status") != "passed":
             limit("visual_check", "Rendered visual inspection is not passed", "Inspect the latest PNG/PDF and record the review")
         else:
-            for fmt in ("png", "pdf"):
+            for fmt in sorted(required_formats):
                 export = export_by_format.get(fmt)
                 if not export:
                     limit("capability_failure", f"Missing {fmt.upper()} export", f"Export and inspect {fmt.upper()}")
@@ -345,9 +415,7 @@ def main():
             if "own16rubric" in result and result["own16rubric"] != original_rubric:
                 raise ValueError("own16rubric was changed")
             result["own16rubric"] = original_rubric
-        temporary = result_path.with_suffix(result_path.suffix + ".tmp")
-        temporary.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        temporary.replace(result_path)
+        atomic_write_json(result_path, result)
         print(json.dumps({"status": status, "result": str(result_path), "artifacts": len(artifacts),
                           "elements": len(element_records), "uncertainty": len(result["uncertainty"])}))
         return 0

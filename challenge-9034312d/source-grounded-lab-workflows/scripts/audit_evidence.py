@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -46,6 +47,12 @@ def main():
     parser.add_argument("--spec", required=True)
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
+    output = Path(args.output).resolve()
+    for name, raw_path in (("evidence", args.evidence), ("specification", args.spec)):
+        input_path = Path(raw_path).resolve()
+        if output == input_path or (output.exists() and input_path.exists() and os.path.samefile(output, input_path)):
+            print(f"error: audit output must differ from {name} input", file=sys.stderr)
+            return 2
     errors, warnings = [], []
     details = {"sources": [], "entities": [], "relations": [], "interfaces": [], "data_mappings": []}
     try:
@@ -96,7 +103,7 @@ def main():
         relations = indexed(evidence.get("relations"), "relation_id", "relations", errors)
         interfaces = indexed(evidence.get("interfaces", []), "interface_id", "interfaces", errors)
         used_entities, used_relations, used_interfaces = set(), set(), set()
-        issue_elements = {element_id for issue in evidence.get("issues", []) if isinstance(issue, dict)
+        issue_elements = {element_id for issue in evidence.get("issues", []) if isinstance(issue, dict) and not issue.get("resolved")
                           for element_id in issue.get("element_ids", []) if isinstance(element_id, str)}
 
         if spec.get("chart_type"):
@@ -219,6 +226,31 @@ def main():
                         errors.append(f"required {message}")
                     else:
                         warnings.append(message)
+                elif relation.get("type") in {"containment", "parallel"}:
+                    used_relations.add(relation_id)
+                    subject, object_id = relation.get("subject"), relation.get("object")
+                    details["relations"].append({"element_id": relation_id, "type": relation.get("type")})
+                    if relation.get("type") == "parallel":
+                        if subject not in entities or object_id not in entities:
+                            errors.append(f"parallel relation {relation_id} must connect two declared entities")
+                        details["relations"][-1]["visual_review"] = "required: same-level parallel placement; no causal arrow implied"
+                    else:
+                        groups = {item.get("id"): item for item in spec.get("groups", [])}
+                        lanes = {item.get("id"): item for item in spec.get("lanes", [])}
+                        container = groups.get(subject) or lanes.get(subject)
+                        node = next((item for item in spec_nodes if item.get("id") == object_id), None)
+                        if container is None or node is None:
+                            errors.append(f"containment relation {relation_id} lacks a declared lane/group and entity")
+                        else:
+                            contained = (object_id in container.get("contains", []) if subject in groups
+                                         else node.get("lane") == subject)
+                            if not contained:
+                                errors.append(f"containment relation {relation_id} is not represented by the specification")
+                            compare_sources(relation_id, container.get("source_ids"), relation.get("source_ids"), errors)
+                        if not relation.get("directed"):
+                            errors.append(f"containment relation {relation_id} must be directed from container to entity")
+                    if relation.get("inferred") and relation_id not in issue_elements:
+                        errors.append(f"{relation.get('type')} relation {relation_id} is inferred without an unresolved issue")
         report = {
             "status": "passed" if not errors else "failed", "errors": errors, "warnings": warnings,
             "evidence": str(evidence_path), "evidence_sha256": sha256(evidence_path),
@@ -229,7 +261,6 @@ def main():
         }
     except Exception as exc:
         report = {"status": "failed", "errors": [f"audit could not read inputs: {exc}"], "warnings": warnings, "details": details}
-    output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"status": report["status"], "errors": len(report["errors"]), "warnings": len(report["warnings"]), "report": str(output)}))

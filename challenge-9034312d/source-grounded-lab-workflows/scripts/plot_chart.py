@@ -6,6 +6,7 @@ import csv
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import platform
 import sys
@@ -29,7 +30,16 @@ def read_rows(path):
     elif path.suffix.lower() in {".csv", ".tsv"}:
         delimiter = "\t" if path.suffix.lower() == ".tsv" else ","
         text = raw.decode("utf-8-sig")
+        reader = csv.reader(text.splitlines(), delimiter=delimiter)
+        try:
+            header = next(reader)
+        except StopIteration as exc:
+            raise ValueError("source data has no header") from exc
+        if any(not field for field in header) or len(header) != len(set(header)):
+            raise ValueError("CSV/TSV headers must be nonempty and unique")
         rows = list(csv.DictReader(text.splitlines(), delimiter=delimiter))
+        if any(None in row or any(value is None for value in row.values()) for row in rows):
+            raise ValueError("CSV/TSV rows must match the header without missing or extra fields")
     else:
         raise ValueError("data must be CSV, TSV, or JSON")
     if not rows:
@@ -57,6 +67,16 @@ def positive_number(value, label):
     return parsed
 
 
+def assert_distinct_paths(named_paths):
+    resolved = [(name, Path(path).resolve()) for name, path in named_paths]
+    for index, (first_name, first_path) in enumerate(resolved):
+        for second_name, second_path in resolved[index + 1:]:
+            if first_path == second_path:
+                raise ValueError(f"{first_name} and {second_name} must be distinct paths")
+            if first_path.exists() and second_path.exists() and os.path.samefile(first_path, second_path):
+                raise ValueError(f"{first_name} and {second_name} refer to the same file")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--spec", required=True)
@@ -73,6 +93,11 @@ def main():
         data_path = Path(spec["data"])
         if not data_path.is_absolute():
             data_path = spec_path.parent / data_path
+        data_path = data_path.resolve()
+        output = Path(args.output).resolve()
+        manifest_path = Path(args.manifest).resolve()
+        assert_distinct_paths((("specification", spec_path), ("data", data_path),
+                               ("output", output), ("manifest", manifest_path)))
         rows, data_raw = read_rows(data_path)
         chart_type = spec.get("chart_type")
         if chart_type not in {"bar", "line", "scatter"}:
@@ -93,23 +118,16 @@ def main():
             raise ValueError("x_type must be category or numeric")
         prepared = []
         for index, row in enumerate(rows, start=2):
-            x_raw = row[x_field]
-            if x_raw is None:
-                raise ValueError(f"row {index}: {x_field} is missing")
-            x_value = finite(x_raw, x_field, index) if x_type == "numeric" else str(x_raw).strip()
+            if x_type == "category" and row[x_field] is None:
+                raise ValueError(f"row {index}: null categorical x value")
+            x_value = finite(row[x_field], x_field, index) if x_type == "numeric" else str(row[x_field]).strip()
             if x_type == "category" and not x_value:
                 raise ValueError(f"row {index}: empty categorical x value")
-            if category_field:
-                category_raw = row[category_field]
-                if category_raw is None:
-                    raise ValueError(f"row {index}: {category_field} is missing")
-                category = str(category_raw).strip()
-            else:
-                category = "__single__"
+            if category_field and row[category_field] is None:
+                raise ValueError(f"row {index}: null category")
+            category = str(row[category_field]).strip() if category_field else "__single__"
             if not category:
                 raise ValueError(f"row {index}: empty category")
-            if row[y_field] is None:
-                raise ValueError(f"row {index}: {y_field} is missing")
             prepared.append({"x": x_value, "y": finite(row[y_field], y_field, index), "category": category})
         observed = list(dict.fromkeys(item["category"] for item in prepared))
         mappings = spec.get("categories")
@@ -117,32 +135,54 @@ def main():
             if not isinstance(mappings, list) or any(not isinstance(item, dict) for item in mappings):
                 raise ValueError("categories must be an array of objects")
             mapped_values = [str(item.get("value")) for item in mappings]
+            if any(item.get("value") is None or not str(item.get("value")).strip() or
+                   not isinstance(item.get("label", item.get("value")), str) or
+                   not item.get("label", item.get("value")).strip() for item in mappings):
+                raise ValueError("category values and labels must be nonnull, nonblank strings")
             if len(mapped_values) != len(set(mapped_values)):
                 raise ValueError("duplicate category mapping")
             if set(mapped_values) != set(observed):
                 raise ValueError(f"category/data mismatch: data={observed}, mapping={mapped_values}")
+            labels = [item.get("label", item["value"]) for item in mappings]
+            pairs = [(item.get("color", "#4477AA"), item.get("marker", "o")) for item in mappings]
+            if len(labels) != len(set(labels)) or len(pairs) != len(set(pairs)):
+                raise ValueError("category labels and color/marker pairs must be one-to-one")
             mapping_by_value = {str(item["value"]): item for item in mappings}
         else:
             default_colors = ["#4477AA", "#CC6677", "#117733", "#AA4499", "#88CCEE", "#DDCC77", "#332288", "#44AA99"]
-            mapping_by_value = {value: {"value": value, "label": value, "color": default_colors[i % len(default_colors)], "marker": "o"} for i, value in enumerate(observed)}
-        ordered = observed
+            default_markers = ["o", "s", "^", "D", "v", "P", "X", "*"]
+            if len(observed) > len(default_colors) * len(default_markers):
+                raise ValueError("too many categories for an unambiguous default color/marker mapping")
+            mapping_by_value = {value: {"value": value, "label": value,
+                                        "color": default_colors[i % len(default_colors)],
+                                        "marker": default_markers[i // len(default_colors)]}
+                                for i, value in enumerate(observed)}
+        ordered = mapped_values if mappings is not None else observed
 
         try:
             import matplotlib
             matplotlib.use("Agg")
             import matplotlib.pyplot as plt
+            from matplotlib import font_manager
             import numpy as np
         except ImportError as exc:
             raise RuntimeError(f"chart generation requires existing Matplotlib and NumPy: {exc}") from exc
         matplotlib.rcParams["svg.fonttype"] = "none"
-        matplotlib.rcParams["svg.hashsalt"] = "source-grounded-lab-workflows"
+        matplotlib.rcParams["svg.hashsalt"] = "source-bound-schematic"
         matplotlib.rcParams["pdf.fonttype"] = 42
         figure_spec = spec.get("figure", {})
         width = positive_number(figure_spec.get("width", 6.4), "figure.width")
         height = positive_number(figure_spec.get("height", 4.2), "figure.height")
         dpi = positive_number(figure_spec.get("dpi", 300), "figure.dpi")
-        if spec.get("font_family"):
-            matplotlib.rcParams["font.family"] = spec["font_family"]
+        requested_font = spec.get("font_family")
+        if requested_font:
+            matplotlib.rcParams["font.family"] = requested_font
+        try:
+            font_path = font_manager.findfont(font_manager.FontProperties(family=matplotlib.rcParams["font.family"]),
+                                              fallback_to_default=False)
+            actual_font = font_manager.FontProperties(fname=font_path).get_name()
+        except ValueError as exc:
+            raise RuntimeError(f"requested font is unavailable: {requested_font}: {exc}") from exc
         figure, axis = plt.subplots(figsize=(width, height), dpi=dpi)
         series_artists = []
         if chart_type == "bar":
@@ -158,6 +198,8 @@ def main():
                 mapping = mapping_by_value[category]
                 artist = axis.bar(positions, [item["y"] for item in series], width=bar_width,
                                   color=mapping.get("color", "#4477AA"), label=mapping.get("label", category))
+                for bar_index, patch in enumerate(artist):
+                    patch.set_gid(f"series-{series_index}-bar-{bar_index}")
                 series_artists.append((artist, category))
             axis.set_xticks(range(len(x_values)), [str(value) for value in x_values])
         else:
@@ -173,13 +215,9 @@ def main():
                     artist = axis.scatter(xs, ys, s=32, **options)
                 series_artists.append((artist, category))
         for index, (artist, category) in enumerate(series_artists):
-            label = mapping_by_value[category].get("label", category)
-            if chart_type == "bar":
-                for bar_index, rectangle in enumerate(artist.patches):
-                    rectangle.set_gid(f"series-{index}-bar-{bar_index}")
-            else:
+            if chart_type != "bar":
                 artist.set_gid(f"series-{index}")
-                artist.set_label(label)
+            artist.set_label(mapping_by_value[category].get("label", category))
         axis.set_xlabel(spec.get("x_label", x_field))
         axis.set_ylabel(spec.get("y_label", y_field))
         if spec.get("title") is not None:
@@ -188,7 +226,6 @@ def main():
             axis.legend(frameon=False)
         axis.spines[["top", "right"]].set_visible(False)
         figure.tight_layout()
-        output = Path(args.output)
         output.parent.mkdir(parents=True, exist_ok=True)
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
@@ -208,6 +245,10 @@ def main():
                 if element_id == f"series-{index}" or element_id.startswith(f"series-{index}-bar-"):
                     element.set("data-source-ids", " ".join(source_ids))
                     element.set("data-category", ordered[index])
+        emitted_ids = [element.get("id") for element in root.iter() if element.get("id")]
+        duplicates = sorted({item for item in emitted_ids if emitted_ids.count(item) > 1})
+        if duplicates:
+            raise ValueError(f"chart SVG contains duplicate IDs: {duplicates[:20]}")
         tree.write(output, encoding="utf-8", xml_declaration=True)
         warning_messages = [str(item.message) for item in caught]
         manifest = {
@@ -219,15 +260,17 @@ def main():
             "categories": [mapping_by_value[value] for value in ordered],
             "source_ids": source_ids, "data_locator": spec.get("data_locator"),
             "transform": "none; row-level plotting only", "warnings": warning_messages,
+            "font": {"requested": requested_font, "resolved_family": actual_font, "file": font_path},
             "runtime": {"python": platform.python_version(), "matplotlib": matplotlib.__version__, "numpy": np.__version__},
             "visual_check": "required; not performed by plotter"
         }
-        manifest_path = Path(args.manifest)
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        if sha256(spec_path.read_bytes()) != sha256(spec_raw) or sha256(data_path.read_bytes()) != sha256(data_raw):
+            raise RuntimeError("specification or source data changed during plotting; refusing success")
         print(json.dumps({"status": "complete", "output": str(output), "rows": len(prepared), "warnings": warning_messages}))
         return 0
-    except (OSError, ValueError, RuntimeError, KeyError, TypeError, json.JSONDecodeError, UnicodeError) as exc:
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError, json.JSONDecodeError, UnicodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

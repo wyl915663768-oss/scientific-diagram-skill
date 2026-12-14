@@ -4,12 +4,15 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
+import zlib
 
 from init_result import contract_fields
 
@@ -107,6 +110,7 @@ def check_svg(path, result_source_ids):
     group_count = 0
     image_count = 0
     source_refs = set()
+    semantic_ids = set()
     for element in root.iter():
         tag = local_name(element.tag)
         if element.get("id"):
@@ -119,6 +123,9 @@ def check_svg(path, result_source_ids):
             image_count += 1
         refs = element.get("data-source-ids", "").split()
         source_refs.update(refs)
+        for attribute in ("data-entity-id", "data-relation-id", "data-interface-id"):
+            if element.get(attribute):
+                semantic_ids.add(element.get(attribute))
         unknown = set(refs) - result_source_ids
         if unknown:
             checks["errors"].append(f"element {element.get('id', tag)} uses undeclared result sources {sorted(unknown)}")
@@ -141,29 +148,52 @@ def check_svg(path, result_source_ids):
         checks["warnings"].append("no SVG groups/layers")
     if image_count:
         checks["warnings"].append(f"contains {image_count} raster image element(s); editability is mixed")
-    checks.update({"editable_text_elements": text_count, "groups": group_count, "raster_images": image_count})
+    checks.update({"editable_text_elements": text_count, "groups": group_count,
+                   "raster_images": image_count, "semantic_ids": sorted(semantic_ids)})
     return checks, source_refs
 
 
 def check_png(path):
     raw = path.read_bytes()
-    if len(raw) < 24 or raw[:8] != b"\x89PNG\r\n\x1a\n" or raw[12:16] != b"IHDR":
-        raise ValueError("invalid PNG signature or IHDR")
-    width, height = struct.unpack(">II", raw[16:24])
-    if width == 0 or height == 0:
-        raise ValueError("zero PNG dimension")
-    result = {"width_px": width, "height_px": height, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+    if len(raw) < 45 or raw[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("invalid PNG signature or truncated file")
+    result = {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
     offset = 8
+    saw_idat = False
+    saw_iend = False
     while offset + 12 <= len(raw):
         length = struct.unpack(">I", raw[offset:offset + 4])[0]
         kind = raw[offset + 4:offset + 8]
-        if kind == b"pHYs" and length == 9:
-            x_ppu, y_ppu, unit = struct.unpack(">IIB", raw[offset + 8:offset + 17])
+        end = offset + 12 + length
+        if end > len(raw):
+            raise ValueError("truncated PNG chunk")
+        payload = raw[offset + 8:offset + 8 + length]
+        expected_crc = struct.unpack(">I", raw[offset + 8 + length:end])[0]
+        if zlib.crc32(kind + payload) & 0xFFFFFFFF != expected_crc:
+            raise ValueError(f"PNG CRC mismatch in {kind.decode('latin1')} chunk")
+        if kind == b"IHDR":
+            if offset != 8 or length != 13:
+                raise ValueError("invalid PNG IHDR")
+            width, height = struct.unpack(">II", payload[:8])
+            if width == 0 or height == 0:
+                raise ValueError("zero PNG dimension")
+            result["width_px"], result["height_px"] = width, height
+        elif kind == b"pHYs" and length == 9:
+            x_ppu, y_ppu, unit = struct.unpack(">IIB", payload)
             result["pixels_per_unit"] = [x_ppu, y_ppu, unit]
             if unit == 1:
                 result["dpi_xy"] = [x_ppu * 0.0254, y_ppu * 0.0254]
+        elif kind == b"IDAT":
+            saw_idat = True
+        elif kind == b"IEND":
+            if length != 0 or end != len(raw):
+                raise ValueError("invalid PNG IEND or trailing data")
+            saw_iend = True
+        offset = end
+        if saw_iend:
             break
-        offset += 12 + length
+    if "width_px" not in result or not saw_idat or not saw_iend:
+        raise ValueError("PNG lacks required nonzero IHDR dimensions, IDAT, or IEND")
     return result
 
 
@@ -177,9 +207,38 @@ def check_pdf(path):
         if executable:
             completed = subprocess.run([executable, str(path)], capture_output=True, text=True, timeout=60, check=False)
             result[tool] = {"returncode": completed.returncode, "output": (completed.stdout + completed.stderr)[-8000:]}
+            if completed.returncode != 0:
+                raise ValueError(f"{tool} failed with exit {completed.returncode}")
         else:
             result[tool] = {"status": "not_checked", "reason": f"{tool} unavailable"}
+    renderer = shutil.which("pdftoppm")
+    if renderer:
+        with tempfile.TemporaryDirectory(prefix="svg-delivery-pdf-") as directory:
+            target = Path(directory) / "first-page"
+            completed = subprocess.run([renderer, "-f", "1", "-singlefile", "-png", str(path), str(target)],
+                                       capture_output=True, text=True, timeout=60, check=False)
+            rendered = target.with_suffix(".png")
+            if completed.returncode != 0 or not rendered.is_file():
+                raise ValueError(f"pdftoppm could not render PDF: {(completed.stderr or completed.stdout)[-2000:]}")
+            result["pdftoppm"] = {"returncode": 0, "preview": check_png(rendered)}
+    else:
+        result["pdftoppm"] = {"status": "not_checked", "reason": "pdftoppm unavailable"}
     return result
+
+
+def atomic_write_json(path, payload):
+    path = Path(path)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=path.name + ".",
+                                         suffix=".tmp", delete=False) as handle:
+            temporary = Path(handle.name)
+            json.dump(payload, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None and temporary.exists():
+            temporary.unlink()
 
 
 def main():
@@ -187,14 +246,21 @@ def main():
     parser.add_argument("--case", required=True)
     parser.add_argument("--result", required=True)
     parser.add_argument("--output", required=True)
+    parser.add_argument("--downgrade-on-error", action="store_true",
+                        help="Atomically downgrade a rejected complete result to partial/failed with an audit uncertainty")
     args = parser.parse_args()
     errors = []
     warnings = []
-    details = {"svg": [], "png": [], "pdf": [], "artifacts": [], "source_files": []}
+    details = {"svg": [], "png": [], "pdf": [], "artifacts": [], "source_files": [], "json_bindings": []}
     output_path = Path(args.output).resolve()
+    case_path = Path(args.case).resolve()
+    result_path = Path(args.result).resolve()
+    for name, input_path in (("case", case_path), ("result", result_path)):
+        if output_path == input_path or (output_path.exists() and input_path.exists() and os.path.samefile(output_path, input_path)):
+            print(f"error: audit output must differ from {name} input", file=sys.stderr)
+            return 2
     try:
-        case = json.loads(Path(args.case).read_text(encoding="utf-8"))
-        result_path = Path(args.result).resolve()
+        case = json.loads(case_path.read_text(encoding="utf-8"))
         result = json.loads(result_path.read_text(encoding="utf-8"))
         if not isinstance(result, dict):
             raise ValueError("result root must be an object")
@@ -204,6 +270,12 @@ def main():
         if "own16rubric" in case and result.get("own16rubric") != case.get("own16rubric"):
             errors.append("own16rubric is missing or changed")
         status = result.get("status")
+        if not isinstance(result.get("summary"), str):
+            errors.append("summary must be a string")
+        if not isinstance(result.get("case_id"), str) or not result.get("case_id"):
+            errors.append("case_id must be a nonempty string")
+        if not isinstance(result.get("checks"), dict):
+            errors.append("checks must be an object")
         if status not in VALID_STATUS:
             errors.append(f"invalid or missing status {status!r}")
         fields, schemas = contract_fields(case)
@@ -232,10 +304,15 @@ def main():
                 errors.append("complete result lacks a passed scientific source comparison")
             for check_name in ("evidence", "topology", "export"):
                 check = result["checks"].get(check_name)
-                if isinstance(check, dict) and check.get("status") not in {None, "passed", "not_applicable"}:
+                if not isinstance(check, dict):
+                    errors.append(f"complete result lacks a structured {check_name} check")
+                elif check.get("status") not in {"passed", "not_applicable"}:
                     errors.append(f"complete result has unpassed {check_name} check")
-        if status == "complete" and result.get("uncertainty"):
-            warnings.append("complete result contains uncertainty entries; confirm they are nonmaterial/resolved")
+        if status == "complete":
+            unresolved = [item for item in result.get("uncertainty", [])
+                          if not isinstance(item, dict) or not item.get("resolved")]
+            if unresolved:
+                errors.append("complete result contains unresolved uncertainty entries")
 
         source_ids = set()
         for index, source in enumerate(result.get("sources", []) if isinstance(result.get("sources"), list) else []):
@@ -246,6 +323,13 @@ def main():
             if source_id in source_ids:
                 errors.append(f"duplicate result source_id {source_id}")
             source_ids.add(source_id)
+            if status == "complete":
+                if not source.get("path"):
+                    errors.append(f"complete source {source_id} lacks path")
+                if not source.get("locator") and not source.get("locators"):
+                    errors.append(f"complete source {source_id} lacks a precise locator")
+                if not source.get("sha256"):
+                    errors.append(f"complete source {source_id} lacks an actual sha256")
             source_path = source.get("path")
             if source_path:
                 resolved_source = Path(source_path)
@@ -261,8 +345,31 @@ def main():
                 elif status == "complete":
                     errors.append(f"declared source file missing for {source_id}: {resolved_source}")
 
+        evidence_ids = set()
+        for index, item in enumerate(result.get("evidence", []) if isinstance(result.get("evidence"), list) else []):
+            if not isinstance(item, dict):
+                errors.append(f"evidence[{index}] must be an object")
+                continue
+            element_id = item.get("element_id")
+            if not isinstance(element_id, str) or not element_id:
+                errors.append(f"evidence[{index}] lacks element_id")
+                continue
+            if element_id in evidence_ids:
+                errors.append(f"duplicate evidence element_id {element_id}")
+            evidence_ids.add(element_id)
+            if status == "complete":
+                if item.get("status") != "verified":
+                    errors.append(f"evidence element {element_id} is not verified")
+                if not item.get("source_ids") or not set(item.get("source_ids", [])) <= source_ids:
+                    errors.append(f"evidence element {element_id} has missing or undeclared source_ids")
+                if not item.get("locator") or not item.get("verification"):
+                    errors.append(f"evidence element {element_id} lacks locator or verification")
+        if status == "complete" and not evidence_ids:
+            errors.append("complete result has no element-level evidence records")
+
         artifacts = collect_artifacts(result.get("artifacts", {}))
         suffixes = set()
+        artifact_hashes = {}
         all_svg_refs = set()
         for label, raw_path, declared_hash in artifacts:
             path = Path(raw_path)
@@ -280,11 +387,13 @@ def main():
                 continue
             actual_hash = file_hash(path)
             record["sha256"] = actual_hash
+            artifact_hashes[str(path)] = actual_hash
             if declared_hash and declared_hash != actual_hash:
                 errors.append(f"artifact hash mismatch: {label}")
             try:
                 if result_path.parent not in path.parents and path != result_path.parent:
-                    warnings.append(f"artifact is outside result directory: {path}")
+                    message = f"artifact is outside result directory: {path}"
+                    (errors if status == "complete" else warnings).append(message)
             except OSError:
                 pass
             if path.suffix.lower() == ".svg":
@@ -293,6 +402,10 @@ def main():
                 all_svg_refs.update(refs)
                 errors.extend(f"{path.name}: {item}" for item in svg_check["errors"])
                 warnings.extend(f"{path.name}: {item}" for item in svg_check["warnings"])
+                if status == "complete":
+                    missing_evidence = sorted(set(svg_check.get("semantic_ids", [])) - evidence_ids)
+                    if missing_evidence:
+                        errors.append(f"{path.name}: semantic elements lack evidence records: {missing_evidence[:30]}")
             elif path.suffix.lower() == ".png":
                 try:
                     details["png"].append({"path": str(path), **check_png(path)})
@@ -304,27 +417,118 @@ def main():
                 except (ValueError, subprocess.SubprocessError) as exc:
                     errors.append(f"{path.name}: {exc}")
         if status == "complete":
-            for suffix, label in ((".svg", "editable SVG"), (".png", "PNG preview"), (".pdf", "PDF export")):
+            for field in ("editable_source", "exports"):
+                if field not in fields:
+                    continue
+                references = collect_artifacts(result.get(field), field)
+                if not references:
+                    errors.append(f"complete contract field {field} has no artifact reference")
+                for label, raw_path, _ in references:
+                    reference = Path(raw_path)
+                    if not reference.is_absolute():
+                        reference = result_path.parent / reference
+                    if str(reference.resolve()) not in artifact_hashes:
+                        errors.append(f"contract artifact is absent from artifacts or missing: {label} -> {reference}")
+            export_check = result.get("checks", {}).get("export", {}) if isinstance(result.get("checks"), dict) else {}
+            declared_required = export_check.get("required_formats") if isinstance(export_check, dict) else None
+            if declared_required is None:
+                declared_required = ["png", "pdf"]
+            elif not isinstance(declared_required, list) or any(fmt not in {"png", "pdf"} for fmt in declared_required):
+                errors.append("checks.export.required_formats must be an array containing only png/pdf")
+                declared_required = ["png", "pdf"]
+            required_suffixes = [(".svg", "editable SVG")] + [
+                (f".{fmt}", f"{fmt.upper()} export") for fmt in declared_required if fmt in {"png", "pdf"}
+            ]
+            for suffix, label in required_suffixes:
                 if suffix not in suffixes:
                     errors.append(f"complete result lacks required {label}")
-        if not artifacts:
+        if not artifacts and status not in {"in_progress", "blocked", "failed"}:
             errors.append("no artifact paths declared")
+
+        current_hashes = set(artifact_hashes.values())
+        source_hashes = {item["actual_sha256"] for item in details["source_files"]}
+        for raw_path, actual_hash in artifact_hashes.items():
+            path = Path(raw_path)
+            if path.suffix.lower() != ".json":
+                continue
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+                errors.append(f"JSON artifact cannot be read: {path.name}: {exc}")
+                continue
+            if not isinstance(payload, dict):
+                errors.append(f"JSON audit/manifest root must be an object: {path.name}")
+                continue
+            binding = {"path": str(path), "fields": []}
+            details["json_bindings"].append(binding)
+            for key in ("svg_sha256", "output_sha256", "input_sha256", "spec_sha256",
+                        "evidence_sha256", "png_sha256", "pdf_sha256", "operations_sha256"):
+                value = payload.get(key)
+                if value is None:
+                    continue
+                binding["fields"].append(key)
+                if value not in current_hashes:
+                    message = f"{path.name}: {key} is not bound to a current declared artifact"
+                    (errors if status == "complete" else warnings).append(message)
+            if payload.get("data_sha256") and payload["data_sha256"] not in current_hashes | source_hashes:
+                message = f"{path.name}: data_sha256 does not match a declared source or artifact"
+                (errors if status == "complete" else warnings).append(message)
+            if "source_sha256_before" in payload and payload.get("source_sha256_after") != payload.get("source_sha256_before"):
+                errors.append(f"{path.name}: source SVG hash changed during editing")
+            if "exports" in payload:
+                if not isinstance(payload["exports"], list):
+                    errors.append(f"{path.name}: exports must be an array")
+                else:
+                    for index, item in enumerate(payload["exports"]):
+                        if not isinstance(item, dict):
+                            errors.append(f"{path.name}: exports[{index}] must be an object")
+                            continue
+                        if payload.get("status") == "complete" and item.get("status") != "complete":
+                            errors.append(f"{path.name}: complete export report contains an incomplete export")
+                        if item.get("sha256") and item["sha256"] not in current_hashes:
+                            message = f"{path.name}: exports[{index}] hash is not a current declared export"
+                            (errors if status == "complete" else warnings).append(message)
+        downgraded_from_complete = False
+        if args.downgrade_on_error and status == "complete" and errors:
+            svg_usable = any(not item.get("errors") for item in details["svg"])
+            new_status = "partial" if svg_usable else "failed"
+            result["status"] = new_status
+            result["summary"] = ((result.get("summary", "") + " ").strip() +
+                                 f"Independent delivery audit rejected complete; status downgraded to {new_status}.")
+            retained = [item for item in result.get("uncertainty", [])
+                        if not isinstance(item, dict) or item.get("origin") != "audit_delivery"]
+            retained.append({"kind": "other", "element_ids": [],
+                             "detail": "Delivery audit rejected claimed complete: " + " | ".join(errors[:8]),
+                             "impact": "the previous complete claim is invalid",
+                             "resolution": "correct the listed artifact/check bindings, rerun finalization and inspection, then audit again",
+                             "resolved": False, "origin": "audit_delivery"})
+            result["uncertainty"] = retained
+            if isinstance(result.get("checks"), dict):
+                result["checks"]["structural"] = {"status": "failed", "report": "delivery-audit.json"}
+            atomic_write_json(result_path, result)
+            status = new_status
+            downgraded_from_complete = True
+            warnings.append(f"result.json was atomically downgraded from complete to {new_status}")
         report = {
             "status": "passed" if not errors else "failed",
+            "delivery_complete": status == "complete" and not errors,
+            "downgraded_from_complete": downgraded_from_complete,
             "case_id": result.get("case_id"), "result_status": status,
             "result": str(result_path), "errors": errors, "warnings": warnings,
             "source_references_in_svg": sorted(all_svg_refs), "details": details,
             "scope": "Structural and file checks only; scientific correctness and visual quality require separate inspection."
         }
     except Exception as exc:
-        report = {"status": "failed", "errors": [f"audit could not read inputs: {exc}"], "warnings": warnings, "details": details}
+        report = {"status": "failed", "delivery_complete": False,
+                  "errors": [f"audit could not read inputs: {exc}"], "warnings": warnings, "details": details}
     try:
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        atomic_write_json(output_path, report)
     except OSError as exc:
         print(f"error: cannot write audit report: {exc}", file=sys.stderr)
         return 2
-    print(json.dumps({"status": report["status"], "errors": len(report["errors"]), "warnings": len(report.get("warnings", [])), "report": str(output_path)}))
+    print(json.dumps({"status": report["status"], "delivery_complete": report.get("delivery_complete", False),
+                      "errors": len(report["errors"]), "warnings": len(report.get("warnings", [])), "report": str(output_path)}))
     return 0 if report["status"] == "passed" else 1
 
 

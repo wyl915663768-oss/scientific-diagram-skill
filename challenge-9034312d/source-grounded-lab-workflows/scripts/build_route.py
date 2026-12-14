@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import platform
 import re
 import sys
@@ -36,6 +37,16 @@ ET.register_namespace("inkscape", INKSCAPE)
 
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def assert_distinct_paths(named_paths):
+    resolved = [(name, Path(path).resolve()) for name, path in named_paths]
+    for index, (first_name, first_path) in enumerate(resolved):
+        for second_name, second_path in resolved[index + 1:]:
+            if first_path == second_path:
+                raise ValueError(f"{first_name} and {second_name} must be distinct paths")
+            if first_path.exists() and second_path.exists() and os.path.samefile(first_path, second_path):
+                raise ValueError(f"{first_name} and {second_name} refer to the same file")
 
 
 def fmt(value):
@@ -531,6 +542,7 @@ def build(spec):
             "id": f"edge-{edge['id']}", "d": "M " + " L ".join(f"{fmt(x)} {fmt(y)}" for x, y in points),
             "fill": "none", "stroke": color, "stroke-width": fmt(edge["stroke_width"]),
             "stroke-linecap": "round", "stroke-linejoin": "round", "data-relation": kind,
+            "data-relation-id": edge["id"],
             "data-from": edge["from"], "data-to": edge["to"], "data-direction": direction,
             "data-source-ids": " ".join(edge["source_ids"]),
             "aria-label": f"{source['label']} {kind} {target['label']}"
@@ -685,6 +697,10 @@ def build(spec):
         "lanes": [{"id": lane["id"], "label": lane["label"], "source_ids": lane["source_ids"]} for lane in collections["lanes"]],
         "legend": legend_records
     }
+    emitted_ids = [element.get("id") for element in ET.fromstring(xml_bytes).iter() if element.get("id")]
+    duplicates = sorted({item for item in emitted_ids if emitted_ids.count(item) > 1})
+    if duplicates:
+        raise ValueError(f"generated SVG contains duplicate IDs: {duplicates[:20]}")
     return xml_bytes, warnings, manifest_data
 
 
@@ -696,11 +712,14 @@ def main():
     args = parser.parse_args()
     try:
         spec_path = Path(args.spec).resolve()
+        output = Path(args.output).resolve()
+        manifest_path = Path(args.manifest).resolve()
+        assert_distinct_paths((("specification", spec_path), ("output", output), ("manifest", manifest_path)))
         spec_raw = spec_path.read_bytes()
         spec = json.loads(spec_raw.decode("utf-8"))
         xml_bytes, warnings, manifest_data = build(spec)
-        output = Path(args.output).resolve()
-        manifest_path = Path(args.manifest).resolve()
+        if sha256(spec_path.read_bytes()) != sha256(spec_raw):
+            raise ValueError("specification changed during build; refusing success")
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_bytes(xml_bytes)
         manifest = {

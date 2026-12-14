@@ -9,9 +9,11 @@ from io import BytesIO
 import json
 import math
 import mimetypes
+import os
 import platform
 import re
 import sys
+import tempfile
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
@@ -26,6 +28,46 @@ def local_name(tag):
     return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
 
 
+def assert_distinct_paths(named_paths):
+    resolved = [(name, Path(path).resolve()) for name, path in named_paths]
+    for index, (first_name, first_path) in enumerate(resolved):
+        for second_name, second_path in resolved[index + 1:]:
+            if first_path == second_path:
+                raise ValueError(f"{first_name} and {second_name} must be distinct paths")
+            if first_path.exists() and second_path.exists() and os.path.samefile(first_path, second_path):
+                raise ValueError(f"{first_name} and {second_name} refer to the same file")
+
+
+def write_atomic(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(prefix=path.name + "-", dir=path.parent, delete=False) as handle:
+            temporary = Path(handle.name)
+            handle.write(data)
+        os.replace(temporary, path)
+        temporary = None
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def validate_safety(root):
+    for element in root.iter():
+        if local_name(element.tag).lower() in {"script", "foreignobject"}:
+            raise ValueError("script and foreignObject elements are not accepted")
+        for name, value in element.attrib.items():
+            attribute = local_name(name).lower()
+            lowered = str(value).strip().lower()
+            if attribute.startswith("on") or "javascript:" in lowered or "<script" in lowered:
+                raise ValueError("active SVG content is not accepted")
+            if "url(" in lowered:
+                for match in re.finditer(r"url\(\s*['\"]?([^)'\"]+)", lowered):
+                    if not match.group(1).startswith("#"):
+                        raise ValueError("external URL references are not accepted")
+
+
 def parse_svg(raw):
     if b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
         raise ValueError("DTD/entity declarations are not accepted")
@@ -38,7 +80,9 @@ def parse_svg(raw):
             if not re.fullmatch(r"ns\d+", prefix or ""):
                 ET.register_namespace(prefix, uri)
         parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))
-        return ET.fromstring(raw, parser=parser), namespaces
+        root = ET.fromstring(raw, parser=parser)
+        validate_safety(root)
+        return root, namespaces
     except ET.ParseError as exc:
         raise ValueError(f"invalid SVG XML: {exc}") from exc
 
@@ -120,11 +164,13 @@ def main():
     try:
         source_path = Path(args.source).resolve()
         output_path = Path(args.output).resolve()
-        if source_path == output_path:
-            raise ValueError("output must differ from source; original inputs are immutable")
+        operations_path = Path(args.operations).resolve()
+        manifest_path = Path(args.manifest).resolve()
+        assert_distinct_paths((("source", source_path), ("operations", operations_path),
+                               ("output", output_path), ("manifest", manifest_path)))
         original = source_path.read_bytes()
         original_hash = sha256(original)
-        operations_raw = Path(args.operations).read_bytes()
+        operations_raw = operations_path.read_bytes()
         payload = json.loads(operations_raw.decode("utf-8"))
         operations = payload.get("operations") if isinstance(payload, dict) else None
         if not isinstance(operations, list) or not operations:
@@ -173,20 +219,22 @@ def main():
                 if not isinstance(new_text, str):
                     raise ValueError(f"operation {index}: text must be a string")
                 record["before"] = text_content(element)
+                new_lines = new_text.split("\n")
                 direct_runs = [child for child in list(element) if local_name(child.tag) == "tspan"]
                 other_children = [child for child in list(element) if local_name(child.tag) != "tspan"]
                 if other_children:
                     raise ValueError(f"operation {index}: text target has non-tspan children; choose a precise run")
                 if direct_runs:
-                    # Preserve every ID and the first run's x/y/style anchors while removing
-                    # all old visible runs and tails. This avoids residual text and accidental
-                    # deletion of positioned tspans.
-                    element.text = ""
-                    for child in direct_runs:
-                        child.text = ""
-                        child.tail = ""
-                    direct_runs[0].text = new_text
-                    record["text_run_strategy"] = "first_tspan_replacement_other_runs_blank_ids_preserved"
+                    if len(direct_runs) != len(new_lines):
+                        raise ValueError(
+                            f"operation {index}: source has {len(direct_runs)} tspans but replacement has "
+                            f"{len(new_lines)} lines; edit each tspan separately to preserve the original structure"
+                        )
+                    for run, line in zip(direct_runs, new_lines):
+                        if list(run):
+                            raise ValueError(f"operation {index}: nested formatted tspans require ID-addressed child edits")
+                        run.text = line
+                    record["text_run_strategy"] = "tspans_preserved"
                 else:
                     element.text = new_text
                     record["text_run_strategy"] = "direct_text_replacement"
@@ -225,10 +273,7 @@ def main():
         edited = ET.tostring(root, encoding="utf-8", xml_declaration=True)
         if sha256(source_path.read_bytes()) != original_hash:
             raise RuntimeError("source file changed during editing; refusing success")
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_bytes(edited)
-        manifest_path = Path(args.manifest)
-        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        write_atomic(output_path, edited)
         new_tag_counts = Counter(local_name(element.tag) for element in root.iter())
         manifest = {
             "status": "complete",
@@ -250,7 +295,9 @@ def main():
             },
             "visual_check": "required; not performed by editor"
         }
-        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        write_atomic(manifest_path, (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+        if sha256(source_path.read_bytes()) != original_hash:
+            raise RuntimeError("source file changed while writing outputs; refusing success")
         print(json.dumps({"status": "complete", "output": str(output_path), "changes": len(records), "manifest": str(manifest_path)}))
         return 0
     except (OSError, ValueError, RuntimeError, json.JSONDecodeError, UnicodeError) as exc:

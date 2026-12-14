@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -100,6 +101,12 @@ def main():
     parser.add_argument("--manifest", required=True)
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
+    output = Path(args.output).resolve()
+    for name, raw_path in (("specification", args.spec), ("SVG", args.svg), ("manifest", args.manifest)):
+        input_path = Path(raw_path).resolve()
+        if output == input_path or (output.exists() and input_path.exists() and os.path.samefile(output, input_path)):
+            print(f"error: audit output must differ from {name} input", file=sys.stderr)
+            return 2
     errors, warnings = [], []
     details = {"nodes": [], "edges": [], "groups": [], "annotations": [], "legend": []}
     try:
@@ -186,7 +193,8 @@ def main():
                 continue
             relation = edge["relation"]
             expected = {"data-from": edge["from"], "data-to": edge["to"],
-                        "data-relation": relation, "data-source-ids": " ".join(edge.get("source_ids", []))}
+                        "data-relation": relation, "data-relation-id": edge_id,
+                        "data-source-ids": " ".join(edge.get("source_ids", []))}
             for name, value in expected.items():
                 if element.get(name) != value:
                     errors.append(f"relation {edge_id} {name} mismatch")
@@ -276,7 +284,6 @@ def main():
         }
     except Exception as exc:
         report = {"status": "failed", "errors": [f"audit could not read inputs: {exc}"], "warnings": warnings, "details": details}
-    output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"status": report["status"], "errors": len(report["errors"]), "warnings": len(report["warnings"]), "report": str(output)}))

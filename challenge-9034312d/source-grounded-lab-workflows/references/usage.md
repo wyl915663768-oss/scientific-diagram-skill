@@ -150,10 +150,10 @@ python3 "$SKILL_DIR/scripts/finalize_result.py" \
 python3 "$SKILL_DIR/scripts/audit_delivery.py" \
   --case /input/case.json \
   --result /app/output/result.json \
-  --output /app/output/delivery-audit.json
+  --output /app/output/delivery-audit.json --downgrade-on-error
 ```
 
-For the synthetic example, substitute `$SKILL_DIR/assets/example_case.json` as `--case`. The finalizer preserves the contract, copies final records into the output directory, rejects stale manifests/exports, downgrades stale review/audit bindings, and leaves the result `partial` until all completion conditions hold. Repeated execution is idempotent. The synthetic package does not predeclare scientific or visual passes.
+For the synthetic example, substitute `$SKILL_DIR/assets/example_case.json` as `--case`. The finalizer preserves the contract, copies final records into the output directory, rejects stale manifests/exports, downgrades stale review/audit bindings, and leaves the result `partial` until all completion conditions hold. Repeated execution is idempotent. Required export formats are read from `evidence.constraints.formats`. For SVG edits, add `--extra-artifact edit_operations=/app/work/edits.json` so the edit manifest's operations hash is independently bound to a declared artifact. The synthetic package does not predeclare scientific or visual passes. A failed independent audit with `--downgrade-on-error` also prevents a stale `complete` claim from surviving.
 
 ## Failure handling and expected nonzero exits
 
@@ -161,11 +161,12 @@ For the synthetic example, substitute `$SKILL_DIR/assets/example_case.json` as `
 - Cyclic main graph, insufficient automatic-layout space, or no safe return route: layout resolution fails. Supply explicit coordinates/waypoints; do not relax node-crossing checks.
 - Duplicate ID/step number, invalid port, unknown apparatus symbol, unknown endpoint, assembly arrow, recycle without waypoints, or legend mismatch: route builder fails before producing a scientific figure.
 - Stale manifest, reversed/tampered SVG endpoints, changed label, missing marker, or extra edge: route audit fails. Rebuild from the specification rather than patching the report.
-- Source/output same path, changed source hash, unknown SVG ID, unsafe attribute, or lost element ID: editor fails. Select the correct copy/operation; never modify the original.
+- Source/output same path or hardlink alias, changed source hash, unknown SVG ID, unsafe attribute, unequal multiline replacement lines, or lost element ID: editor fails. Select the correct copy/operation; never modify the original.
 - Missing/non-numeric data, category mismatch, repeated bar rows, or unavailable plotting dependency: chart driver fails. Do not impute or aggregate silently.
 - Renderer unavailable or output invalid: exporter writes a failure/partial report and exits nonzero. Retain the editable SVG and mark the case partial.
 - Stale build/export hash during finalization: finalizer exits nonzero without replacing the prior result. Regenerate the dependent reports. Unverified elements or stale/missing scientific/visual reviews produce an honest `partial` result.
-- Missing contract field/artifact, hash mismatch, invalid PNG/PDF, absent visual/scientific pass for a claimed complete result: delivery audit fails. Correct the artifact or downgrade status honestly.
+- Missing contract field/artifact, hash mismatch, invalid PNG/PDF, stale JSON report binding, absent visual/scientific pass, or unresolved uncertainty for a claimed complete result: delivery audit fails. Correct the artifact or downgrade status honestly. `--downgrade-on-error` performs the latter atomically and records why.
+- No usable figure because material is missing or production failed: retain an initialized contract-preserving `blocked`/`failed` result with no figure artifacts and actual uncertainty; the delivery audit accepts this honest noncomplete state.
 - Crowded canvas: revise explicit geometry or split source-supported panels; never drop required science merely to fit.
 
 ## Self-check and maintenance
@@ -179,5 +180,13 @@ Before distributing a revised Skill:
 5. Inspect the actual rendered PNG and a rasterized PDF, including arrowheads, ports, labels, Chinese glyphs when relevant, and legend placement.
 6. Keep verification artifacts outside the Skill; do not add formal-case answers or benchmark claims.
 7. Update this usage note and `specification.md` whenever an interface changes. Preserve backward compatibility or explicitly migrate the synthetic examples.
+
+Run the portable suite from any working directory:
+
+```bash
+python3 "$SKILL_DIR/scripts/self_test.py" -v
+```
+
+The suite creates only temporary synthetic fixtures. It includes negative tests for stale/tampered bindings, invalid ports/steps, hardlink aliases, multiline edits, malformed PNG, missing data, renderer failure, containment/parallel semantics, and blocked/failed states. It does not manufacture a successful renderer or scientific/visual review.
 
 Local synthetic verification demonstrates interface behavior only. It does not establish official three-case performance, comparative quality/efficiency gains, or a particular score.

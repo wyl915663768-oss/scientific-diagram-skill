@@ -38,7 +38,7 @@ Create `/app/work/evidence.json` according to [references/evidence-and-layout.md
 - requested canvas, formats, labels, legend, fonts, colors, and resolution;
 - missing evidence, ambiguity, conflicts, interpretations, and required human confirmation.
 
-Every displayed scientific object needs a stable ID and source mapping. Put `data-source-ids`, `data-entity-id`, `data-relation`, `data-from`, and `data-to` in generated SVG where applicable. Never silently add a plausible connector, reverse an arrow for layout convenience, renumber source steps, or convert sequence into causation.
+Every displayed scientific object needs a stable ID and source mapping. Put `data-source-ids`, `data-entity-id`, `data-relation`, `data-relation-id`, `data-from`, `data-to`, and `data-interface-id` in generated SVG where applicable. Never silently add a plausible connector, reverse an arrow for layout convenience, renumber source steps, or convert sequence into causation.
 
 ### Connector gate
 
@@ -145,7 +145,7 @@ FIGURE_BASENAME=figure
 # After route D use: FIGURE_SVG=/app/output/chart.svg; FIGURE_BASENAME=chart
 python3 "$SKILL_DIR/scripts/export_svg.py" \
   --input "$FIGURE_SVG" --output-dir /app/output --basename "$FIGURE_BASENAME" \
-  --png --pdf --dpi 300 --report /app/output/export-report.json
+  --png --pdf --dpi 300 --timeout-seconds 240 --report /app/output/export-report.json
 ```
 
 Read back the SVG, PNG, and PDF. Use `pdfinfo`/`pdffonts` when available and render the PDF for inspection. Do not claim font embedding, CMYK, EPS/TIFF, effective resolution, or exact page size without a real check. A zero-byte file, renamed bitmap, missing preview, renderer error, or unchecked export is not success. Retain successful artifacts and mark the result partial if another required format fails.
@@ -167,10 +167,10 @@ python3 "$SKILL_DIR/scripts/finalize_result.py" \
   --visual-review /app/work/visual-review.json
 python3 "$SKILL_DIR/scripts/audit_delivery.py" \
   --case /input/case.json --result /app/output/result.json \
-  --output /app/output/delivery-audit.json
+  --output /app/output/delivery-audit.json --downgrade-on-error
 ```
 
-The finalizer is idempotent, rejects stale manifests/exports, preserves the original contract and `own16rubric`, and emits `partial` with actionable uncertainty until the latest scientific and visual reviews satisfy the completion gate.
+The finalizer is idempotent, rejects stale manifests/exports, preserves the original contract and `own16rubric`, and emits `partial` with actionable uncertainty until the latest scientific and visual reviews satisfy the completion gate. Required raster formats come from `evidence.constraints.formats`; a failed required format retains other usable exports and prevents completion. The subsequent delivery audit independently verifies file readability, source/evidence coverage, and JSON-to-artifact hash bindings. With `--downgrade-on-error`, a rejected `complete` claim is atomically changed to `partial` when a parseable SVG remains, otherwise `failed`; correct the artifacts and rerun finalization plus inspection before claiming completion again.
 
 Separately compare every node, interface, connector, group, number, value, unit, and legend item in the latest PNG/PDF with the evidence ledger. XML/export audits cannot establish scientific correctness or readability.
 
@@ -194,10 +194,20 @@ Use the common fields in [references/contracts.md](references/contracts.md) with
 - `blocked`: missing material or a required scientific choice prevents completion.
 - `failed`: no usable requested figure could be produced.
 
+`blocked` and `failed` may legitimately have no figure artifacts. Preserve the original contract fields and types, write the actual status, summary, and machine-readable uncertainty into the initialized result, and run `audit_delivery.py`; do not invoke the figure finalizer with a nonexistent editable source. `in_progress`, `partial`, `blocked`, and `failed` are not completion passes even when their structural audit is valid.
+
 Distinguish missing material, ambiguous evidence, scientific conflict, capability failure, and unavailable visual inspection. Do not turn missing evidence into a confident drawing or an export pass into a scientific pass.
 
 ## 8. Minimal synthetic invocation and reuse
 
 The bundled examples are explicitly synthetic interface documentation, not official cases or prepared answers. See [references/usage.md](references/usage.md) for complete build/edit/chart/export/audit commands, expected outputs, dependencies, maintenance, and failure examples. The `SYNTHETIC` source must never appear in a real case result.
+
+Run the portable regression suite after changing the Skill:
+
+```bash
+python3 "$SKILL_DIR/scripts/self_test.py" -v
+```
+
+It uses temporary synthetic files and covers build/layout, topology, editing, charts, contract/status gates, stale hashes, malformed PNG, renderer failure, and finalization. Passing it does not substitute for actual rendered inspection or establish official-case performance.
 
 Do not select this Skill solely for statistical analysis, literature review, manuscript writing, publication layout, or artistic image generation. Keep reusable methods in the Skill and all case-specific facts, specifications, and generated outputs in runtime work/output directories.
