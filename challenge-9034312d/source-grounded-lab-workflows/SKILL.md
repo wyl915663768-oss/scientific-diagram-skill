@@ -1,9 +1,9 @@
 ---
 name: source-grounded-lab-workflows
-description: Create or edit source-traceable experimental apparatus diagrams, numbered process flows, material/energy/information routing, technical research roadmaps, relationship schematics, and source-data charts with editable SVG, real PNG/PDF previews, evidence ledgers, and delivery audits. Use when components, interfaces, steps, stages, connections, arrow directions, values, units, legends, figure03, or an existing SVG must remain faithful to supplied papers and data. Do not use for statistical-method selection, manuscript writing, journal page layout, poster/cover design, or artistic illustration.
+description: Create or edit source-traceable single-page graphical abstracts, experimental apparatus diagrams, numbered process flows, material/energy/information routing, technical research roadmaps, relationship schematics, and source-data charts with editable SVG, real PNG/PDF previews, evidence ledgers, and delivery audits. Use for problem–method–results–conclusion abstracts, multi-panel vector composition, components, interfaces, steps, stages, connections, arrow directions, values, units, legends, figure03, or an existing SVG that must remain faithful to supplied papers and data. Do not use for statistical-method selection, manuscript writing, journal page layout, poster/cover design, or artistic illustration.
 ---
 
-# Source-grounded apparatus and technical-route figures
+# Source-grounded graphical abstracts and technical figures
 
 Complete the actual workorder through one reproducible chain:
 
@@ -37,6 +37,8 @@ Create `/app/work/evidence.json` according to [references/evidence-and-layout.md
 - exact values, units, conditions, source qualifiers, and chart field mappings;
 - requested canvas, formats, labels, legend, fonts, colors, and resolution;
 - missing evidence, ambiguity, conflicts, interpretations, and required human confirmation.
+
+For a full graphical abstract, also record `abstract_panels` and `claims`: exactly one each of `problem`, `method`, `results`, and `conclusion`, a unique reading order, a panel-to-claim mapping, and a precise source locator for every scientific claim. Decide explicitly which details belong on the canvas and which remain in the caption; do not omit a result condition, unit, scale, or qualifier when that omission changes the conclusion. The root abstract ledger references child evidence ledgers rather than duplicating their entities and relations.
 
 Every displayed scientific object needs a stable ID and source mapping. Put `data-source-ids`, `data-entity-id`, `data-relation`, `data-relation-id`, `data-from`, `data-to`, and `data-interface-id` in generated SVG where applicable. Never silently add a plausible connector, reverse an arrow for layout convenience, renumber source steps, or convert sequence into causation.
 
@@ -122,13 +124,34 @@ python3 "$SKILL_DIR/scripts/plot_chart.py" \
   --manifest /app/output/chart-manifest.json
 ```
 
-Retain the specification and source data so rerunning updates the chart. Axis titles must carry source units; legend categories, colors, and markers must map one-to-one to the data.
+Retain the specification and source data so rerunning updates the chart. Axis titles must carry source units; legend categories, colors, and noncolor encodings must map one-to-one to the data.
+
+### E. Composed single-page graphical abstract
+
+Use this route only when the workorder requests a full problem–method–results–conclusion abstract. Do not invent four panels for a case that requests only one apparatus figure, mechanism, chart, or source-preserving edit. First build and audit every child through route A, B, or D. Then declare the four panels, claims, child specifications/evidence/audits, chart mappings, and canvas geometry using [references/specification.md](references/specification.md).
+
+```bash
+python3 "$SKILL_DIR/scripts/audit_evidence.py" \
+  --evidence /app/work/abstract.evidence.json --spec /app/work/abstract.spec.json \
+  --output /app/output/abstract-evidence-audit.json
+python3 "$SKILL_DIR/scripts/compose_abstract.py" \
+  --spec /app/work/abstract.spec.json --output /app/output/abstract.svg \
+  --manifest /app/output/abstract-manifest.json
+python3 "$SKILL_DIR/scripts/audit_abstract.py" \
+  --spec /app/work/abstract.spec.json --evidence /app/work/abstract.evidence.json \
+  --svg /app/output/abstract.svg --manifest /app/output/abstract-manifest.json \
+  --output /app/output/abstract-audit.json
+```
+
+The composer embeds nested vector SVG rather than raster screenshots, prefixes XML IDs, preserves child text/paths/metadata, and binds every component and audit by hash. It rejects missing story roles, overlapping/out-of-canvas panels, duplicate semantic IDs, stale components, unsupported external/raster content, and an effective child font below `min_effective_font_size` (default 8 SVG units). Increase the content area or rebuild the child with larger fonts; do not lower the threshold merely to force a pass. The independent abstract audit rechecks story/evidence mappings, child audits, effective font size, chart fields/units/transforms, noncolor category encodings, and final SVG bindings. It does not replace source or rendered inspection.
 
 ## 4. Design for scientific inspection
 
 - Use a white background unless requested otherwise. Reserve color for meaningful categories and relations; keep identical semantics visually identical.
 - Separate background, lanes/containers, relations, entities, annotations, ports, and legend into named layers. Keep labels as `<text>`/`<tspan>` and connectors as editable paths.
-- Preserve source labels and qualifiers. Explain abbreviations. Do not imply quantitative scale from schematic sizes or connector lengths.
+- Preserve source labels and qualifiers. Explain abbreviations. Do not imply quantitative scale from schematic sizes or connector lengths. When a calibrated scale is required, use the audited `scale_bar` annotation with value, unit, target, length, and `geometry_mapping`; otherwise record the missing calibration.
+- Declare the data-to-visual mapping before plotting: bar length or line/scatter position must represent the evidenced field; color, marker, and hatch identify only their declared categories. Preserve exact units and transformations. Never encode an unmeasured value through area, brightness, or geometry.
+- Use unique hatches for multi-series bars and unique markers for multi-series line/scatter charts so categories remain distinguishable in grayscale; color cannot be the only category channel. Keep legend order, labels, colors, markers, and hatches synchronized with the data mapping.
 - Show step numbers as distinct editable badges linked to node IDs. Keep main sequence, parallel branches, recycle, and termination distinguishable without relying on color alone.
 - Check final-size readability, spelling, text fit, overlaps, connector attachment, arrowheads, interface pairing, numbering, branches, crossings, panel labels, units, and legend placement.
 - Use the requested installed font or record the actual fallback. Do not convert all text to paths to conceal a font problem.
@@ -138,11 +161,12 @@ Retain the specification and source data so rerunning updates the chart. Axis ti
 Meet explicit case parameters first. Otherwise 300 dpi is a preview default, not a universal journal rule.
 
 ```bash
-# Select the actual output from route A/B, C, or D; do not reuse figure.svg blindly.
+# Select the actual output from route A/B, C, D, or E; do not reuse figure.svg blindly.
 FIGURE_SVG=/app/output/figure.svg
 FIGURE_BASENAME=figure
 # After route C use: FIGURE_SVG=/app/output/figure.edited.svg; FIGURE_BASENAME=figure.edited
 # After route D use: FIGURE_SVG=/app/output/chart.svg; FIGURE_BASENAME=chart
+# After route E use: FIGURE_SVG=/app/output/abstract.svg; FIGURE_BASENAME=abstract
 python3 "$SKILL_DIR/scripts/export_svg.py" \
   --input "$FIGURE_SVG" --output-dir /app/output --basename "$FIGURE_BASENAME" \
   --png --pdf --dpi 300 --timeout-seconds 240 --report /app/output/export-report.json
@@ -171,6 +195,8 @@ python3 "$SKILL_DIR/scripts/audit_delivery.py" \
 ```
 
 The finalizer is idempotent, rejects stale manifests/exports, preserves the original contract and `own16rubric`, and emits `partial` with actionable uncertainty until the latest scientific and visual reviews satisfy the completion gate. Required raster formats come from `evidence.constraints.formats`; a failed required format retains other usable exports and prevents completion. The subsequent delivery audit independently verifies file readability, source/evidence coverage, and JSON-to-artifact hash bindings. With `--downgrade-on-error`, a rejected `complete` claim is atomically changed to `partial` when a parseable SVG remains, otherwise `failed`; correct the artifacts and rerun finalization plus inspection before claiming completion again.
+
+For route E, substitute `abstract.spec.json`, `abstract.svg`, `abstract-manifest.json`, and `abstract-audit.json` in the finalizer. Its manifest registers all child entities, interfaces, relations, containers, annotations, and data mappings alongside panel claims; `scientific-review.verified_elements` must cover every registered ID. Retain child specifications, ledgers, manifests, and audits as extra artifacts when the output contract permits. A top-level audit cannot compensate for an omitted child review.
 
 Separately compare every node, interface, connector, group, number, value, unit, and legend item in the latest PNG/PDF with the evidence ledger. XML/export audits cannot establish scientific correctness or readability.
 
@@ -208,6 +234,6 @@ Run the portable regression suite after changing the Skill:
 python3 "$SKILL_DIR/scripts/self_test.py" -v
 ```
 
-It uses temporary synthetic files and covers build/layout, topology, editing, charts, contract/status gates, stale hashes, malformed PNG, renderer failure, and finalization. Passing it does not substitute for actual rendered inspection or establish official-case performance.
+It uses temporary synthetic files and covers build/layout, topology, editing, charts, composed abstracts, scale bars, contract/status gates, stale hashes, malformed PNG, renderer failure, and finalization. Passing it does not substitute for actual rendered inspection or establish official-case performance.
 
 Do not select this Skill solely for statistical analysis, literature review, manuscript writing, publication layout, or artistic image generation. Keep reusable methods in the Skill and all case-specific facts, specifications, and generated outputs in runtime work/output directories.

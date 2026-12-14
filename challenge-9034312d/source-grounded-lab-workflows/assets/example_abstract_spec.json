@@ -1,0 +1,53 @@
+{
+  "schema_version": "1.0",
+  "abstract_type": "graphical_abstract",
+  "title": "SYNTHETIC editable graphical abstract — interface example only",
+  "description": "Synthetic four-panel composition demonstrating source-bound claims, a process route, and a row-level data chart; not scientific evidence or an official case.",
+  "canvas": {"width": 2000, "height": 1690, "background": "#ffffff"},
+  "font": {"family": "Arial, Helvetica, sans-serif", "title_size": 28, "panel_title_size": 19, "claim_size": 15},
+  "sources": [
+    {"id": "SYNTHETIC", "path": "example_source.md", "locator": "Preparation and reaction stages; synthetic-only scope statements", "version": "1.0"},
+    {"id": "SYNTHETIC_CHART", "path": "example_data.csv", "locator": "all four synthetic data rows", "version": "1.0"}
+  ],
+  "panels": [
+    {
+      "id": "question-panel", "role": "problem", "title": "Research question", "reading_order": 1,
+      "x": 30, "y": 90, "width": 950, "height": 760, "source_ids": ["SYNTHETIC"],
+      "claims": [
+        {"id": "question-claim", "text": "Can the synthetic route and source rows be reviewed on one editable page?", "source_ids": ["SYNTHETIC"]}
+      ]
+    },
+    {
+      "id": "method-panel", "role": "method", "title": "Method route", "reading_order": 2,
+      "x": 1020, "y": 90, "width": 950, "height": 760, "source_ids": ["SYNTHETIC"],
+      "claims": [
+        {"id": "method-claim", "text": "The synthetic route contains steps 1–3 and a return stream.", "source_ids": ["SYNTHETIC"]}
+      ],
+      "component": {
+        "kind": "route", "svg": "method.svg", "manifest": "method-manifest.json",
+        "spec": "example_route_spec.json", "evidence": "example_evidence.json",
+        "audits": ["method-evidence-audit.json", "method-route-audit.json"]
+      }
+    },
+    {
+      "id": "results-panel", "role": "results", "title": "Core result", "reading_order": 3,
+      "x": 30, "y": 890, "width": 950, "height": 760, "source_ids": ["SYNTHETIC_CHART"],
+      "data_element_id": "synthetic-chart-series",
+      "claims": [
+        {"id": "results-claim", "text": "The synthetic treated after row has response 2.0 (arbitrary unit).", "source_ids": ["SYNTHETIC_CHART"]}
+      ],
+      "component": {
+        "kind": "chart", "svg": "results.svg", "manifest": "results-manifest.json",
+        "spec": "example_chart_spec.json", "evidence": "example_chart_evidence.json",
+        "audits": ["results-evidence-audit.json"]
+      }
+    },
+    {
+      "id": "conclusion-panel", "role": "conclusion", "title": "Scope and conclusion", "reading_order": 4,
+      "x": 1020, "y": 890, "width": 950, "height": 760, "source_ids": ["SYNTHETIC"],
+      "claims": [
+        {"id": "conclusion-claim", "text": "Synthetic example only; no real-world scientific conclusion is asserted.", "source_ids": ["SYNTHETIC"]}
+      ]
+    }
+  ]
+}

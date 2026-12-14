@@ -2,7 +2,7 @@
 
 ## Purpose and non-trigger
 
-Use this Skill when supplied scientific material must become an editable apparatus diagram, numbered process flow, material/energy/information routing, technical roadmap, mechanism schematic, source-data chart, or source-preserving SVG edit. It is not a statistical-analysis, manuscript-writing, journal-formatting, poster/cover, or artistic-illustration tool.
+Use this Skill when supplied scientific material must become an editable single-page problem–method–results–conclusion graphical abstract, apparatus diagram, numbered process flow, material/energy/information routing, technical roadmap, mechanism schematic, source-data chart, or source-preserving SVG edit. The composed-abstract route is optional and must match the actual workorder; do not add panels to a single-figure edit task. This is not a statistical-analysis, manuscript-writing, journal-formatting, poster/cover, or artistic-illustration tool.
 
 ## Input and output convention
 
@@ -13,7 +13,8 @@ Required inputs for deterministic construction are:
 1. actual source documents/data/artwork;
 2. an evidence ledger with source locators and stable element IDs;
 3. a JSON specification following `specification.md`; ordinary acyclic routes may omit geometry and use the layout resolver;
-4. the requested output contract and visual/export constraints.
+4. the requested output contract and visual/export constraints;
+5. for a composed abstract, four panel/claim mappings plus each child's current specification, evidence ledger, SVG, build manifest, and passed audits.
 
 The core scripts use Python 3's standard library. Charts additionally require preinstalled Matplotlib and NumPy. PNG/PDF export requires a working CairoSVG, Inkscape, or `rsvg-convert`. No network installation or personal file is required. Runtime versions are detected and written to manifests rather than hardcoded.
 
@@ -129,7 +130,50 @@ python3 "$SKILL_DIR/scripts/plot_chart.py" \
   --manifest /app/output/example-chart-manifest.json
 ```
 
-The bundled CSV contains synthetic rows solely to demonstrate column/category/color mapping. Expected output is an editable SVG and a manifest recording exact row count, source hash, and mapping. No statistic is computed.
+The bundled CSV contains synthetic rows solely to demonstrate column/category/color/noncolor mapping. Expected output is an editable SVG and a manifest recording exact row count, source hash, and mapping. No statistic is computed.
+
+## Synthetic composed graphical-abstract example
+
+This example combines the preceding synthetic route and chart into four panels. Every source and output is an interface fixture, not an official case or a real scientific claim. Copy the text assets to a writable work directory so inputs remain immutable:
+
+```bash
+ABSTRACT_WORK=/app/work/abstract-example
+mkdir -p "$ABSTRACT_WORK" /app/output
+cp "$SKILL_DIR/assets/"* "$ABSTRACT_WORK/"
+
+python3 "$SKILL_DIR/scripts/build_route.py" \
+  --spec "$ABSTRACT_WORK/example_route_spec.json" \
+  --output "$ABSTRACT_WORK/method.svg" --manifest "$ABSTRACT_WORK/method-manifest.json"
+python3 "$SKILL_DIR/scripts/audit_evidence.py" \
+  --evidence "$ABSTRACT_WORK/example_evidence.json" --spec "$ABSTRACT_WORK/example_route_spec.json" \
+  --output "$ABSTRACT_WORK/method-evidence-audit.json"
+python3 "$SKILL_DIR/scripts/audit_route.py" \
+  --spec "$ABSTRACT_WORK/example_route_spec.json" --svg "$ABSTRACT_WORK/method.svg" \
+  --manifest "$ABSTRACT_WORK/method-manifest.json" --output "$ABSTRACT_WORK/method-route-audit.json"
+
+python3 "$SKILL_DIR/scripts/plot_chart.py" \
+  --spec "$ABSTRACT_WORK/example_chart_spec.json" \
+  --output "$ABSTRACT_WORK/results.svg" --manifest "$ABSTRACT_WORK/results-manifest.json"
+python3 "$SKILL_DIR/scripts/audit_evidence.py" \
+  --evidence "$ABSTRACT_WORK/example_chart_evidence.json" --spec "$ABSTRACT_WORK/example_chart_spec.json" \
+  --output "$ABSTRACT_WORK/results-evidence-audit.json"
+
+python3 "$SKILL_DIR/scripts/audit_evidence.py" \
+  --evidence "$ABSTRACT_WORK/example_abstract_evidence.json" --spec "$ABSTRACT_WORK/example_abstract_spec.json" \
+  --output /app/output/abstract-evidence-audit.json
+python3 "$SKILL_DIR/scripts/compose_abstract.py" \
+  --spec "$ABSTRACT_WORK/example_abstract_spec.json" \
+  --output /app/output/abstract.svg --manifest /app/output/abstract-manifest.json
+python3 "$SKILL_DIR/scripts/audit_abstract.py" \
+  --spec "$ABSTRACT_WORK/example_abstract_spec.json" --evidence "$ABSTRACT_WORK/example_abstract_evidence.json" \
+  --svg /app/output/abstract.svg --manifest /app/output/abstract-manifest.json \
+  --output /app/output/abstract-audit.json
+python3 "$SKILL_DIR/scripts/export_svg.py" \
+  --input /app/output/abstract.svg --output-dir /app/output --basename abstract \
+  --png --pdf --dpi 300 --report /app/output/export-report.json
+```
+
+Expected illustrative outputs are a deterministic `abstract.svg`, `abstract.png`, `abstract.pdf`, composition manifest, root evidence audit, and abstract audit. Repeating composition with unchanged inputs produces identical SVG bytes. The example has four reading-order badges, source-bound claims, a vector method route, and a vector bar chart with distinct category hatches. Build/audit success does not manufacture scientific or visual passes; inspect the actual latest PNG and PDF before finalization.
 
 ## Final result and delivery audit
 
@@ -153,7 +197,9 @@ python3 "$SKILL_DIR/scripts/audit_delivery.py" \
   --output /app/output/delivery-audit.json --downgrade-on-error
 ```
 
-For the synthetic example, substitute `$SKILL_DIR/assets/example_case.json` as `--case`. The finalizer preserves the contract, copies final records into the output directory, rejects stale manifests/exports, downgrades stale review/audit bindings, and leaves the result `partial` until all completion conditions hold. Repeated execution is idempotent. Required export formats are read from `evidence.constraints.formats`. For SVG edits, add `--extra-artifact edit_operations=/app/work/edits.json` so the edit manifest's operations hash is independently bound to a declared artifact. The synthetic package does not predeclare scientific or visual passes. A failed independent audit with `--downgrade-on-error` also prevents a stale `complete` claim from surviving.
+For the synthetic example, substitute `$SKILL_DIR/assets/example_case.json` as `--case`. For a composed abstract, use `--spec "$ABSTRACT_WORK/example_abstract_spec.json" --evidence "$ABSTRACT_WORK/example_abstract_evidence.json" --editable-source /app/output/abstract.svg --manifest /app/output/abstract-manifest.json --topology-audit /app/output/abstract-audit.json --evidence-audit /app/output/abstract-evidence-audit.json`. The finalizer registers child scientific elements from the abstract manifest; review every one and retain child records as extra artifacts where permitted.
+
+The finalizer preserves the contract, copies final records into the output directory, rejects stale manifests/exports, downgrades stale review/audit bindings, and leaves the result `partial` until all completion conditions hold. Repeated execution is idempotent. Required export formats are read from `evidence.constraints.formats`. For SVG edits, add `--extra-artifact edit_operations=/app/work/edits.json` so the edit manifest's operations hash is independently bound to a declared artifact. The synthetic package does not predeclare scientific or visual passes. A failed independent audit with `--downgrade-on-error` also prevents a stale `complete` claim from surviving.
 
 ## Failure handling and expected nonzero exits
 
@@ -167,6 +213,8 @@ For the synthetic example, substitute `$SKILL_DIR/assets/example_case.json` as `
 - Stale build/export hash during finalization: finalizer exits nonzero without replacing the prior result. Regenerate the dependent reports. Unverified elements or stale/missing scientific/visual reviews produce an honest `partial` result.
 - Missing contract field/artifact, hash mismatch, invalid PNG/PDF, stale JSON report binding, absent visual/scientific pass, or unresolved uncertainty for a claimed complete result: delivery audit fails. Correct the artifact or downgrade status honestly. `--downgrade-on-error` performs the latter atomically and records why.
 - No usable figure because material is missing or production failed: retain an initialized contract-preserving `blocked`/`failed` result with no figure artifacts and actual uncertainty; the delivery audit accepts this honest noncomplete state.
+- Missing scale value/unit/target/`geometry_mapping`, or changed scale-bar geometry/metadata: schematic build/audit fails. Draw only source-calibrated scales; schematic dimensions alone do not justify a scale bar.
+- Missing/duplicated abstract role or claim, invalid reading order, panel overlap, stale child/audit hash, absent child audit, chart field/unit mismatch, repeated noncolor category encoding, or excessive child shrinkage: abstract evidence/composition/audit fails. Correct the story evidence, child artifact, mapping, or layout; never bypass a child audit or reduce scientific content merely to fit.
 - Crowded canvas: revise explicit geometry or split source-supported panels; never drop required science merely to fit.
 
 ## Self-check and maintenance
@@ -175,7 +223,7 @@ Before distributing a revised Skill:
 
 1. Read every changed file and verify Skill-relative references.
 2. Check frontmatter contains only `name` and `description`; check UTF-8, no symlinks, at most 50 files/500 KB each/2 MB total.
-3. Run the explicit and automatic-layout routes, apparatus-symbol checks, source-preserving edit, chart, export, finalizer, and delivery workflows.
+3. Run the explicit and automatic-layout routes, apparatus-symbol checks, source-preserving edit, chart, composed-abstract, export, finalizer, and delivery workflows; verify identical SVG hashes on a repeated composed build.
 4. Exercise at least one meaningful failure for each modified validator.
 5. Inspect the actual rendered PNG and a rasterized PDF, including arrowheads, ports, labels, Chinese glyphs when relevant, and legend placement.
 6. Keep verification artifacts outside the Skill; do not add formal-case answers or benchmark claims.
@@ -187,6 +235,6 @@ Run the portable suite from any working directory:
 python3 "$SKILL_DIR/scripts/self_test.py" -v
 ```
 
-The suite creates only temporary synthetic fixtures. It includes negative tests for stale/tampered bindings, invalid ports/steps, hardlink aliases, multiline edits, malformed PNG, missing data, renderer failure, containment/parallel semantics, and blocked/failed states. It does not manufacture a successful renderer or scientific/visual review.
+The suite creates only temporary synthetic fixtures. It includes composed-abstract determinism, child-element registration, effective-font/data/story gates, and negative tests for stale/tampered bindings, invalid ports/steps, hardlink aliases, multiline edits, malformed PNG, missing data, renderer failure, containment/parallel semantics, and blocked/failed states. It does not manufacture a successful renderer or scientific/visual review.
 
 Local synthetic verification demonstrates interface behavior only. It does not establish official three-case performance, comparative quality/efficiency gains, or a particular score.

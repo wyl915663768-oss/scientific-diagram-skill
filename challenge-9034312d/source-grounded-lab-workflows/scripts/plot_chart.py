@@ -144,20 +144,37 @@ def main():
             if set(mapped_values) != set(observed):
                 raise ValueError(f"category/data mismatch: data={observed}, mapping={mapped_values}")
             labels = [item.get("label", item["value"]) for item in mappings]
-            pairs = [(item.get("color", "#4477AA"), item.get("marker", "o")) for item in mappings]
+            default_hatches = ["", "///", "\\\\", "xx", "..", "++", "--", "oo"]
+            for index, item in enumerate(mappings):
+                if chart_type == "bar":
+                    item.setdefault("hatch", default_hatches[index % len(default_hatches)])
+            pairs = [(item.get("color", "#4477AA"), item.get("marker", "o"), item.get("hatch", "")) for item in mappings]
+            noncolor = [item.get("hatch", "") if chart_type == "bar" else item.get("marker", "o") for item in mappings]
             if len(labels) != len(set(labels)) or len(pairs) != len(set(pairs)):
-                raise ValueError("category labels and color/marker pairs must be one-to-one")
+                raise ValueError("category labels and color/marker/hatch mappings must be one-to-one")
+            if len(noncolor) != len(set(noncolor)):
+                channel = "hatch" if chart_type == "bar" else "marker"
+                raise ValueError(f"categories need unique {channel} values so color is not the only distinguishing channel")
             mapping_by_value = {str(item["value"]): item for item in mappings}
         else:
             default_colors = ["#4477AA", "#CC6677", "#117733", "#AA4499", "#88CCEE", "#DDCC77", "#332288", "#44AA99"]
             default_markers = ["o", "s", "^", "D", "v", "P", "X", "*"]
-            if len(observed) > len(default_colors) * len(default_markers):
-                raise ValueError("too many categories for an unambiguous default color/marker mapping")
+            default_hatches = ["", "///", "\\\\", "xx", "..", "++", "--", "oo"]
+            if len(observed) > len(default_colors):
+                raise ValueError("more than eight categories require an explicit, reviewed noncolor encoding and direct-label strategy")
             mapping_by_value = {value: {"value": value, "label": value,
                                         "color": default_colors[i % len(default_colors)],
-                                        "marker": default_markers[i // len(default_colors)]}
+                                        "marker": default_markers[i % len(default_markers)],
+                                        "hatch": default_hatches[i % len(default_hatches)] if chart_type == "bar" else ""}
                                 for i, value in enumerate(observed)}
         ordered = mapped_values if mappings is not None else observed
+        units = spec.get("units", {})
+        if not isinstance(units, dict):
+            raise ValueError("units must be an object with optional x/y entries")
+        for axis_name, label in (("x", spec.get("x_label", x_field)), ("y", spec.get("y_label", y_field))):
+            unit = units.get(axis_name)
+            if unit is not None and (not isinstance(unit, str) or not unit.strip() or unit not in str(label)):
+                raise ValueError(f"{axis_name}-axis unit must be nonempty and appear in its axis label")
 
         try:
             import matplotlib
@@ -197,7 +214,8 @@ def main():
                 positions = [x_positions[item["x"]] - 0.4 + bar_width * (series_index + 0.5) for item in series]
                 mapping = mapping_by_value[category]
                 artist = axis.bar(positions, [item["y"] for item in series], width=bar_width,
-                                  color=mapping.get("color", "#4477AA"), label=mapping.get("label", category))
+                                  color=mapping.get("color", "#4477AA"), hatch=mapping.get("hatch", ""),
+                                  label=mapping.get("label", category))
                 for bar_index, patch in enumerate(artist):
                     patch.set_gid(f"series-{series_index}-bar-{bar_index}")
                 series_artists.append((artist, category))
@@ -257,6 +275,8 @@ def main():
             "output": str(output.resolve()), "output_sha256": sha256(output.read_bytes()),
             "row_count": len(prepared), "chart_type": chart_type,
             "mapping": {"x": x_field, "y": y_field, "category": category_field, "x_type": x_type},
+            "units": units,
+            "noncolor_encoding": "hatch" if chart_type == "bar" and len(ordered) > 1 else ("marker" if len(ordered) > 1 else "not_applicable"),
             "categories": [mapping_by_value[value] for value in ordered],
             "source_ids": source_ids, "data_locator": spec.get("data_locator"),
             "transform": "none; row-level plotting only", "warnings": warning_messages,

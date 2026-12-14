@@ -274,6 +274,22 @@ def validate(spec):
         if role not in {"panel_label", "navigation", "decorative"}:
             if not annotation.get("source_ids") or not set(annotation["source_ids"]) <= source_ids:
                 raise ValueError(f"scientific annotation {annotation['id']} needs declared source_ids")
+        if role == "scale_bar":
+            length = number(annotation.get("length"), f"scale bar {annotation['id']}.length")
+            value = number(annotation.get("value"), f"scale bar {annotation['id']}.value")
+            if length <= 0 or value <= 0 or number(annotation.get("stroke_width", 2), "scale bar stroke_width") <= 0:
+                raise ValueError(f"scale bar {annotation['id']} length, value, and stroke_width must be positive")
+            if not isinstance(annotation.get("unit"), str) or not annotation["unit"].strip():
+                raise ValueError(f"scale bar {annotation['id']} needs a source unit")
+            if fmt(value) not in annotation["text"] or annotation["unit"] not in annotation["text"]:
+                raise ValueError(f"scale bar {annotation['id']} text must contain its value and unit")
+            if annotation.get("target") not in set(nodes) | set(groups):
+                raise ValueError(f"scale bar {annotation['id']} needs a declared node/group target")
+            if not isinstance(annotation.get("geometry_mapping"), str) or not annotation["geometry_mapping"].strip():
+                raise ValueError(f"scale bar {annotation['id']} needs an explicit source-to-SVG geometry_mapping")
+            x, y = float(annotation["x"]), float(annotation["y"])
+            if x < 0 or y < 0 or x + length > width or y > height:
+                raise ValueError(f"scale bar {annotation['id']} extends outside the canvas")
 
     used_relations = {edge["relation"] for edge in collections["edges"]}
     legend_relations = [item.get("relation") for item in collections["legend"]]
@@ -437,12 +453,30 @@ def build(spec):
 
     for annotation in collections["annotations"]:
         role = annotation.get("role", "scientific")
-        add_text(annotation_layer, f"note-{annotation['id']}", annotation["text"],
-                 float(annotation["x"]), float(annotation["y"]),
-                 number(annotation.get("font_size", size), f"annotation {annotation['id']}.font_size"),
-                 family, color=str(annotation.get("color", "#222222")),
-                 anchor=str(annotation.get("anchor", "start")), weight=str(annotation.get("weight", "normal")),
-                 source_ids=annotation.get("source_ids"), extra={"data-role": role})
+        x, y = float(annotation["x"]), float(annotation["y"])
+        if role == "scale_bar":
+            length = float(annotation["length"])
+            color = str(annotation.get("color", "#222222"))
+            ET.SubElement(annotation_layer, svg_tag("path"), {
+                "id": f"scale-bar-{annotation['id']}",
+                "d": f"M {fmt(x)} {fmt(y)} L {fmt(x + length)} {fmt(y)} M {fmt(x)} {fmt(y - 5)} L {fmt(x)} {fmt(y + 5)} M {fmt(x + length)} {fmt(y - 5)} L {fmt(x + length)} {fmt(y + 5)}",
+                "fill": "none", "stroke": color, "stroke-width": fmt(number(annotation.get("stroke_width", 2), "scale bar stroke_width")),
+                "data-scale-bar-id": annotation["id"], "data-target": annotation["target"],
+                "data-value": fmt(float(annotation["value"])), "data-unit": annotation["unit"],
+                "data-source-ids": " ".join(annotation["source_ids"])
+            })
+            add_text(annotation_layer, f"note-{annotation['id']}", annotation["text"],
+                     x + length / 2, y - 10,
+                     number(annotation.get("font_size", size), f"annotation {annotation['id']}.font_size"),
+                     family, color=color, anchor="middle", weight=str(annotation.get("weight", "normal")),
+                     source_ids=annotation.get("source_ids"), extra={"data-role": role,
+                     "data-scale-bar-for": annotation["target"]})
+        else:
+            add_text(annotation_layer, f"note-{annotation['id']}", annotation["text"], x, y,
+                     number(annotation.get("font_size", size), f"annotation {annotation['id']}.font_size"),
+                     family, color=str(annotation.get("color", "#222222")),
+                     anchor=str(annotation.get("anchor", "start")), weight=str(annotation.get("weight", "normal")),
+                     source_ids=annotation.get("source_ids"), extra={"data-role": role})
 
     legend = collections["legend"]
     legend_colors = {relation: str(next(edge for edge in collections["edges"] if edge["relation"] == relation).get("color", "#333333")) for relation in {edge["relation"] for edge in collections["edges"]}}

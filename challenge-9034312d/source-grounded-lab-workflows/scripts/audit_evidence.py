@@ -54,7 +54,8 @@ def main():
             print(f"error: audit output must differ from {name} input", file=sys.stderr)
             return 2
     errors, warnings = [], []
-    details = {"sources": [], "entities": [], "relations": [], "interfaces": [], "data_mappings": []}
+    details = {"sources": [], "entities": [], "relations": [], "interfaces": [], "data_mappings": [],
+               "abstract_panels": [], "claims": []}
     try:
         evidence_path = Path(args.evidence).resolve()
         spec_path = Path(args.spec).resolve()
@@ -137,6 +138,68 @@ def main():
                         details["data_mappings"].append(mapping)
                 if not matched:
                     errors.append("no evidence data_mapping matches chart x/y/category fields")
+        elif spec.get("abstract_type") == "graphical_abstract":
+            if entities or relations or interfaces:
+                errors.append("abstract root ledger must keep entities/relations/interfaces in the referenced child ledgers")
+            expected_panels = indexed(evidence.get("abstract_panels"), "panel_id", "abstract panels", errors)
+            expected_claims = indexed(evidence.get("claims"), "claim_id", "claims", errors)
+            spec_panels = spec.get("panels", [])
+            spec_panel_ids, spec_claim_ids, used_mappings = set(), set(), set()
+            if len(spec_panels) != 4 or {panel.get("role") for panel in spec_panels} != {"problem", "method", "results", "conclusion"}:
+                errors.append("graphical abstract requires problem, method, results, and conclusion panels exactly once")
+            if sorted(panel.get("reading_order") for panel in spec_panels) != [1, 2, 3, 4]:
+                errors.append("graphical abstract reading_order must be a permutation of 1, 2, 3, 4")
+            for panel in spec_panels:
+                panel_id = panel.get("id")
+                spec_panel_ids.add(panel_id)
+                expected = expected_panels.get(panel_id)
+                details["abstract_panels"].append({"panel_id": panel_id})
+                if expected is None:
+                    errors.append(f"specification panel {panel_id} is absent from evidence abstract_panels")
+                else:
+                    for key in ("role", "title", "reading_order"):
+                        if panel.get(key) != expected.get(key):
+                            errors.append(f"panel {panel_id} {key} differs from evidence")
+                    compare_sources(panel_id, panel.get("source_ids"), expected.get("source_ids"), errors)
+                    if not expected.get("locator"):
+                        errors.append(f"panel {panel_id} lacks a precise evidence locator")
+                panel_claim_ids = []
+                for claim in panel.get("claims", []):
+                    claim_id = claim.get("id")
+                    panel_claim_ids.append(claim_id)
+                    spec_claim_ids.add(claim_id)
+                    expected_claim = expected_claims.get(claim_id)
+                    details["claims"].append({"claim_id": claim_id, "panel_id": panel_id})
+                    if expected_claim is None:
+                        errors.append(f"specification claim {claim_id} is absent from evidence claims")
+                        continue
+                    if claim.get("text") != expected_claim.get("text"):
+                        errors.append(f"claim {claim_id} text differs from evidence")
+                    compare_sources(claim_id, claim.get("source_ids"), expected_claim.get("source_ids"), errors)
+                    if not expected_claim.get("locator"):
+                        errors.append(f"claim {claim_id} lacks a precise evidence locator")
+                if expected is not None and panel_claim_ids != expected.get("claim_ids", []):
+                    errors.append(f"panel {panel_id} claim_ids differ from the panel-to-claim evidence mapping")
+                component = panel.get("component")
+                if component and component.get("kind") == "chart":
+                    mapping_id = panel.get("data_element_id")
+                    used_mappings.add(mapping_id)
+                    mapping = next((item for item in evidence.get("data_mappings", []) if item.get("element_id") == mapping_id), None)
+                    if mapping is None:
+                        errors.append(f"chart panel {panel_id} lacks evidence data_mapping {mapping_id}")
+                    else:
+                        if not mapping.get("locator") or not mapping.get("fields"):
+                            errors.append(f"data mapping {mapping_id} needs locator and fields")
+                        if not mapping.get("source_ids") or not set(mapping["source_ids"]) <= set(evidence_sources):
+                            errors.append(f"data mapping {mapping_id} has missing or undeclared source_ids")
+                        details["data_mappings"].append(mapping)
+            for panel_id in set(expected_panels) - spec_panel_ids:
+                errors.append(f"evidence panel {panel_id} is not displayed")
+            for claim_id in set(expected_claims) - spec_claim_ids:
+                errors.append(f"evidence claim {claim_id} is not displayed")
+            for mapping in evidence.get("data_mappings", []):
+                if mapping.get("element_id") not in used_mappings:
+                    errors.append(f"evidence data mapping {mapping.get('element_id')} is not used by a chart panel")
         else:
             spec_nodes = spec.get("nodes", [])
             for node in spec_nodes:
@@ -256,7 +319,9 @@ def main():
             "evidence": str(evidence_path), "evidence_sha256": sha256(evidence_path),
             "specification": str(spec_path), "spec_sha256": sha256(spec_path), "details": details,
             "coverage": {"entities": len(used_entities), "relations": len(used_relations),
-                         "interfaces": len(used_interfaces), "sources": len(evidence_sources)},
+                         "interfaces": len(used_interfaces), "sources": len(evidence_sources),
+                         "abstract_panels": len(details["abstract_panels"]), "claims": len(details["claims"]),
+                         "data_mappings": len(details["data_mappings"])},
             "scope": "Checks ledger-to-specification identity and coverage; cited source meaning still requires scientific review."
         }
     except Exception as exc:

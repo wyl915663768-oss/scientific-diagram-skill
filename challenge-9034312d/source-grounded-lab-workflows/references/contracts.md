@@ -124,7 +124,7 @@ Each limitation must be machine-readable and actionable:
 1. exact case ID and every original output-contract field;
 2. genuine editable source in the claimed format;
 3. every requested export, read back successfully;
-4. all required entities, interfaces, relations, steps, values, units, groups, legends, and labels checked against evidence;
+4. all required entities, interfaces, relations, steps, values, units, groups, legends, labels, calibrated scales, and requested abstract panels/claims checked against evidence;
 5. a visual check of the latest rendered output unless explicitly excused;
 6. source, change, mapping, and check records matching final artifact hashes;
 7. the independent delivery audit reports `status: "passed"` and `delivery_complete: true`;
@@ -159,7 +159,7 @@ A visual review binds inspection to both final export hashes:
 }
 ```
 
-Missing reviews, unverified elements/data mappings, unresolved evidence-ledger issues, stale review/audit hashes, failed audits, missing exports, and unresolved manual uncertainty produce `partial` with actionable entries. A report's machine status is not a substitute for these reviews. `checks.structural` remains `external` with a `delivery-audit.json` pointer because the independent structural verdict is produced after finalization; it is not represented as passed before that audit exists. Run `audit_delivery.py` after every finalization and rerun finalization after any artifact or specification change.
+Missing reviews, unverified elements/data mappings, unresolved evidence-ledger issues, stale review/audit hashes, failed audits, missing exports, and unresolved manual uncertainty produce `partial` with actionable entries. A report's machine status is not a substitute for these reviews. For a composed graphical abstract, the finalizer includes root panels/claims and every child element registered by the abstract manifest in this verification gate; the topology report is `abstract-audit.json`, and the visual review binds the latest composed PNG/PDF rather than child previews. `checks.structural` remains `external` with a `delivery-audit.json` pointer because the independent structural verdict is produced after finalization; it is not represented as passed before that audit exists. Run `audit_delivery.py` after every finalization and rerun finalization after any artifact or specification change.
 
 The delivery audit validates strict PNG chunk CRC/IEND structure and uses `pdftoppm` to render the first PDF page when available; unavailable inspection tools are reported as `not_checked`, never as passes. It also requires complete sources/evidence to have actual locators and hashes, checks SVG semantic IDs against evidence records, and verifies that specification/SVG/export/review hashes inside JSON reports resolve to current declared artifacts. `blocked` and `failed` results may have no figure artifacts. Use `--downgrade-on-error` to atomically replace a rejected `complete` status with `partial` if a parseable SVG remains or `failed` otherwise; the audit writes an actionable uncertainty and still exits nonzero. After corrections, rerun finalization to clear generated audit uncertainty and produce fresh review bindings.
 

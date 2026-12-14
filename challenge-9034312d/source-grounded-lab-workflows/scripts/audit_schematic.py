@@ -250,6 +250,34 @@ def main():
             if role not in {"panel_label", "navigation", "decorative"}:
                 if element.get("data-source-ids") != " ".join(annotation.get("source_ids", [])):
                     errors.append(f"scientific annotation {annotation_id} source metadata mismatch")
+            if role == "scale_bar":
+                scale = elements.get(f"scale-bar-{annotation_id}")
+                if scale is None:
+                    errors.append(f"scale bar {annotation_id} lacks editable geometry")
+                    continue
+                x, y, length = float(annotation["x"]), float(annotation["y"]), float(annotation["length"])
+                expected = [x, y, x + length, y, x, y - 5, x, y + 5,
+                            x + length, y - 5, x + length, y + 5]
+                actual = [float(item) for item in re.findall(NUMBER, scale.get("d", ""))]
+                if len(actual) != len(expected) or any(abs(a - b) > 1e-6 for a, b in zip(actual, expected)):
+                    errors.append(f"scale bar {annotation_id} geometry differs from specification")
+                if (scale.get("data-scale-bar-id") != annotation_id or
+                        scale.get("data-target") != annotation.get("target") or
+                        scale.get("data-unit") != annotation.get("unit") or
+                        not re.fullmatch(NUMBER, scale.get("data-value", "")) or
+                        abs(float(scale.get("data-value", "nan")) - float(annotation["value"])) > 1e-9 or
+                        scale.get("data-source-ids") != " ".join(annotation.get("source_ids", []))):
+                    errors.append(f"scale bar {annotation_id} scientific metadata differs from specification")
+                if element.get("data-scale-bar-for") != annotation.get("target"):
+                    errors.append(f"scale bar {annotation_id} label target differs from specification")
+                if (not re.fullmatch(NUMBER, element.get("x", "")) or not re.fullmatch(NUMBER, element.get("y", "")) or
+                        abs(float(element.get("x", "nan")) - (x + length / 2)) > 1e-6 or
+                        abs(float(element.get("y", "nan")) - (y - 10)) > 1e-6):
+                    errors.append(f"scale bar {annotation_id} label position differs from specification")
+                if (scale.get("stroke") != str(annotation.get("color", "#222222")) or
+                        not re.fullmatch(NUMBER, scale.get("stroke-width", "")) or
+                        abs(float(scale.get("stroke-width", "nan")) - float(annotation.get("stroke_width", 2))) > 1e-6):
+                    errors.append(f"scale bar {annotation_id} stroke differs from specification")
 
         used_relations = {edge["relation"] for edge in spec.get("edges", [])}
         legend_elements = [element for element in root.iter() if element.get("data-legend-relation")]

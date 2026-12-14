@@ -1,0 +1,49 @@
+{
+  "schema_version": "1.2",
+  "sources": [
+    {
+      "source_id": "SYNTHETIC", "path": "example_source.md", "version": "1.0",
+      "sha256": "7209ba329a86018281df736e361ae2cba88ae1db9e4e77560dc5b62e66e1ecbb",
+      "locators": ["synthetic-only scope statements", "Preparation stage", "Reaction and collection stage"]
+    },
+    {
+      "source_id": "SYNTHETIC_CHART", "path": "example_data.csv", "version": "1.0",
+      "sha256": "d85bb13e9eb88d58064ee7949a35ba4c644a743c214c88217afa7b0d7abd1dc3",
+      "locators": ["all four synthetic data rows", "treated/after row"]
+    }
+  ],
+  "entities": [],
+  "interfaces": [],
+  "relations": [],
+  "abstract_panels": [
+    {"panel_id": "question-panel", "role": "problem", "title": "Research question", "reading_order": 1,
+     "claim_ids": ["question-claim"], "source_ids": ["SYNTHETIC"], "locator": "synthetic interface purpose statement"},
+    {"panel_id": "method-panel", "role": "method", "title": "Method route", "reading_order": 2,
+     "claim_ids": ["method-claim"], "source_ids": ["SYNTHETIC"], "locator": "Preparation and reaction stages"},
+    {"panel_id": "results-panel", "role": "results", "title": "Core result", "reading_order": 3,
+     "claim_ids": ["results-claim"], "source_ids": ["SYNTHETIC_CHART"], "locator": "example_data.csv, treated/after row"},
+    {"panel_id": "conclusion-panel", "role": "conclusion", "title": "Scope and conclusion", "reading_order": 4,
+     "claim_ids": ["conclusion-claim"], "source_ids": ["SYNTHETIC"], "locator": "synthetic-only scope statements"}
+  ],
+  "claims": [
+    {"claim_id": "question-claim", "text": "Can the synthetic route and source rows be reviewed on one editable page?",
+     "source_ids": ["SYNTHETIC"], "locator": "synthetic interface purpose statement"},
+    {"claim_id": "method-claim", "text": "The synthetic route contains steps 1–3 and a return stream.",
+     "source_ids": ["SYNTHETIC"], "locator": "Preparation and reaction stages, numbered steps and return sentence"},
+    {"claim_id": "results-claim", "text": "The synthetic treated after row has response 2.0 (arbitrary unit).",
+     "source_ids": ["SYNTHETIC_CHART"], "locator": "example_data.csv, treated/after row"},
+    {"claim_id": "conclusion-claim", "text": "Synthetic example only; no real-world scientific conclusion is asserted.",
+     "source_ids": ["SYNTHETIC"], "locator": "synthetic-only scope statements"}
+  ],
+  "data_mappings": [
+    {
+      "element_id": "synthetic-chart-series", "source_ids": ["SYNTHETIC_CHART"],
+      "locator": "example_data.csv, all four rows",
+      "fields": {"x": "condition", "y": "response", "category": "group"},
+      "units": {"y": "arbitrary unit"}, "visual_channel": "length", "transform": "none"
+    }
+  ],
+  "constraints": {"width": 2000, "height": 1690, "formats": ["svg", "png", "pdf"], "font": "Arial", "color_space": null,
+                  "other": ["SYNTHETIC graphical-abstract interface example only", "inspect grayscale category hatches"]},
+  "issues": []
+}

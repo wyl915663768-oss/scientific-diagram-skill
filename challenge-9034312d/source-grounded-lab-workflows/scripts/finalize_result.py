@@ -149,6 +149,7 @@ def main():
         spec_hash = sha256(spec_copy)
         evidence_hash = sha256(evidence_copy)
         manifests = []
+        manifest_payloads = []
         for raw in args.manifest:
             manifest_path = Path(raw).resolve()
             manifest = load_json(manifest_path)
@@ -159,6 +160,7 @@ def main():
             if manifest.get("spec_sha256") and manifest["spec_sha256"] != sha256(spec_path):
                 raise ValueError(f"manifest specification is stale: {manifest_path}")
             manifests.append(copy_into(manifest_path, base, manifest_path.name, protected=result_path))
+            manifest_payloads.append(manifest)
         export_report = load_json(args.export_report, required=False)
         exports = []
         export_failures = []
@@ -237,7 +239,8 @@ def main():
                 if resolved.is_file():
                     source_files[source_id] = resolved
             used_for = []
-            for collection, key in (("entities", "entity_id"), ("relations", "relation_id"), ("interfaces", "interface_id")):
+            for collection, key in (("entities", "entity_id"), ("relations", "relation_id"), ("interfaces", "interface_id"),
+                                            ("abstract_panels", "panel_id"), ("claims", "claim_id")):
                 used_for.extend(item[key] for item in evidence.get(collection, []) if source_id in item.get("source_ids", []))
             used_for.extend(item["element_id"] for item in evidence.get("data_mappings", [])
                             if item.get("element_id") and source_id in item.get("source_ids", []))
@@ -256,7 +259,8 @@ def main():
             result_sources.append(record)
 
         element_records = []
-        for collection, key in (("entities", "entity_id"), ("interfaces", "interface_id"), ("relations", "relation_id")):
+        for collection, key in (("entities", "entity_id"), ("interfaces", "interface_id"), ("relations", "relation_id"),
+                                ("abstract_panels", "panel_id"), ("claims", "claim_id")):
             for item in evidence.get(collection, []):
                 element_records.append({
                     "element_id": item[key], "source_ids": item.get("source_ids", []),
@@ -284,6 +288,23 @@ def main():
                 "locator": "scientific annotation in resolved specification",
                 "verification": "mapped in evidence; final comparison not supplied", "status": "mapped"
             })
+        if spec.get("abstract_type") == "graphical_abstract":
+            known_element_ids = {record["element_id"] for record in element_records}
+            for manifest in manifest_payloads:
+                for item in manifest.get("abstract_elements", []):
+                    element_id = item.get("element_id")
+                    if not element_id or element_id in known_element_ids:
+                        continue
+                    element_records.append({
+                        "element_id": element_id, "source_ids": item.get("source_ids", []),
+                        "locator": item.get("locator") or f"{item.get('kind', 'element')} in panel {item.get('panel_id')}; see child evidence ledger",
+                        "verification": "mapped through composed abstract manifest; final comparison not supplied",
+                        "status": "mapped"
+                    })
+                    known_element_ids.add(element_id)
+                    for source in result_sources:
+                        if source["source_id"] in item.get("source_ids", []) and element_id not in source["used_for"]:
+                            source["used_for"].append(element_id)
         raw_verified = scientific.get("verified_elements", [])
         if not isinstance(raw_verified, list) or any(not isinstance(item, str) or not item for item in raw_verified):
             raise ValueError("scientific review verified_elements must be an array of nonempty IDs")
