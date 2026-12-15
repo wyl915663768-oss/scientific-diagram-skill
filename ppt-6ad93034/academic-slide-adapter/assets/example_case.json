@@ -1,0 +1,49 @@
+{
+  "case_id": "synthetic-interface-example",
+  "example_only": true,
+  "not_an_official_case": true,
+  "output_contract": {
+    "type": "object",
+    "required": [
+      "case_id",
+      "status",
+      "editable_source",
+      "export_artifact",
+      "content_map",
+      "compliance_checks",
+      "exceptions"
+    ],
+    "properties": {
+      "case_id": {
+        "type": "string"
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "complete",
+          "partial"
+        ]
+      },
+      "editable_source": {
+        "type": "string",
+        "description": "Path to the editable PPTX produced at runtime; empty when unavailable"
+      },
+      "export_artifact": {
+        "type": "string",
+        "description": "Path to the actual PDF export; empty when unavailable"
+      },
+      "content_map": {
+        "type": "array",
+        "description": "Ordered page-level claim, evidence, notes, layout, and review records"
+      },
+      "compliance_checks": {
+        "type": "object",
+        "description": "Separate workorder, scientific, visual, structural, version, and contract checks"
+      },
+      "exceptions": {
+        "type": "array",
+        "description": "Unresolved stages and operational/contract errors"
+      }
+    }
+  }
+}

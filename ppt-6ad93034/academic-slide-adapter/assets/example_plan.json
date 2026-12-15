@@ -1,0 +1,116 @@
+{
+  "schema_version": "1.0",
+  "case_id": "synthetic-interface-example",
+  "example_only": true,
+  "not_an_official_case": true,
+  "mode": "create",
+  "template": "template.pptx",
+  "constraints": {
+    "audience": "Synthetic academic audience placeholder",
+    "language": "en",
+    "duration_seconds": 120,
+    "slide_count": 2
+  },
+  "sources": [
+    {
+      "id": "paper",
+      "path": "paper.pdf"
+    }
+  ],
+  "audit": {
+    "min_font_pt": 14
+  },
+  "slides": [
+    {
+      "id": "s01",
+      "narrative_role": "Synthetic research-question placeholder",
+      "planned_seconds": 40,
+      "layout": "Title Slide",
+      "title": "Synthetic study question",
+      "claim": "A synthetic question is used only to demonstrate the interface.",
+      "speaker_notes": "Introduce the illustrative question and transition to the evidence-mapping example; no scientific finding is asserted.",
+      "uncertainty": "This plan is synthetic and its referenced files are placeholders.",
+      "evidence": [
+        {
+          "source_id": "paper",
+          "locator": "synthetic example, Abstract placeholder",
+          "supports": "Interface demonstration only; replace with an actual source locator",
+          "evidence_type": "section",
+          "attribution": "external_context",
+          "source_excerpt": "Replace this synthetic excerpt with actual source wording when required."
+        }
+      ],
+      "blocks": [
+        {
+          "placeholder": "subtitle",
+          "paragraphs": [
+            {
+              "text": "Replace this synthetic text with the actual study context"
+            }
+          ]
+        }
+      ],
+      "textboxes": [],
+      "images": []
+    },
+    {
+      "id": "s02",
+      "narrative_role": "Synthetic evidence-presentation placeholder",
+      "planned_seconds": 80,
+      "layout": "Title Only",
+      "title": "Illustrative evidence layout",
+      "claim": "A page claim must be supported by a precise source locator.",
+      "speaker_notes": "Explain how the actual figure supports the actual claim, state its limitations, and close with the justified next step.",
+      "uncertainty": "No real numeric result is supplied in this example.",
+      "evidence": [
+        {
+          "source_id": "paper",
+          "locator": "synthetic example, Fig. 1 placeholder",
+          "supports": "Demonstrates the figure/evidence mapping interface only",
+          "evidence_type": "figure",
+          "attribution": "current_work"
+        }
+      ],
+      "blocks": [],
+      "textboxes": [
+        {
+          "id": "result-claim",
+          "x": 0.8,
+          "y": 1.6,
+          "w": 3.2,
+          "h": 2.4,
+          "text": "Replace with a source-faithful result statement.\nPreserve conditions, units, direction, and uncertainty.",
+          "font_size": 18,
+          "font_family": "Arial",
+          "color": "#333333"
+        },
+        {
+          "id": "figure-caption",
+          "x": 4.5,
+          "y": 6.65,
+          "w": 7.8,
+          "h": 0.4,
+          "text": "Synthetic figure placeholder; not a scientific result",
+          "font_size": 14,
+          "font_family": "Arial",
+          "color": "#444444"
+        }
+      ],
+      "images": [
+        {
+          "id": "example-figure",
+          "path": "figures/example-fig1.png",
+          "source_id": "paper",
+          "locator": "synthetic example, Fig. 1 placeholder",
+          "x": 4.5,
+          "y": 1.5,
+          "w": 7.8,
+          "h": 4.9,
+          "fit": "contain",
+          "alt_text": "Synthetic image placeholder for interface demonstration",
+          "caption": "Synthetic Fig. 1 placeholder"
+        }
+      ]
+    }
+  ]
+}

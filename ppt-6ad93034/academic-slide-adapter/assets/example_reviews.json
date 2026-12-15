@@ -1,0 +1,69 @@
+{
+  "schema_version": "1.0",
+  "case_id": "synthetic-interface-example",
+  "example_only": true,
+  "illustrative_not_executed": true,
+  "deck_sha256": "REPLACE_WITH_THE_ACTUAL_RENDERED_DECK_SHA256",
+  "reviews": [
+    {
+      "slide_id": "s01",
+      "scientific": {
+        "status": "pending",
+        "source_locators_checked": false,
+        "values_units_checked": false,
+        "figure_identity_checked": false,
+        "attribution_checked": false,
+        "claim_strength_checked": false,
+        "limitations_checked": false,
+        "notes": "Synthetic pending review; inspect actual sources before changing status."
+      },
+      "visual": {
+        "status": "pending",
+        "whole_slide_viewed": false,
+        "overflow_clipping_checked": false,
+        "legibility_contrast_checked": false,
+        "figure_labels_checked": false,
+        "template_consistency_checked": false,
+        "notes": "Synthetic pending review; inspect the actual full-resolution PNG."
+      },
+      "speaker_notes": {
+        "status": "pending",
+        "transition_checked": false,
+        "not_duplicate_checked": false,
+        "notes": "Synthetic pending review; compare notes with visible content."
+      },
+      "changes": [],
+      "uncertainty": "No actual review has been performed in this interface example."
+    },
+    {
+      "slide_id": "s02",
+      "scientific": {
+        "status": "pending",
+        "source_locators_checked": false,
+        "values_units_checked": false,
+        "figure_identity_checked": false,
+        "attribution_checked": false,
+        "claim_strength_checked": false,
+        "limitations_checked": false,
+        "notes": "Synthetic pending review; inspect actual sources before changing status."
+      },
+      "visual": {
+        "status": "pending",
+        "whole_slide_viewed": false,
+        "overflow_clipping_checked": false,
+        "legibility_contrast_checked": false,
+        "figure_labels_checked": false,
+        "template_consistency_checked": false,
+        "notes": "Synthetic pending review; inspect the actual full-resolution PNG."
+      },
+      "speaker_notes": {
+        "status": "pending",
+        "transition_checked": false,
+        "not_duplicate_checked": false,
+        "notes": "Synthetic pending review; compare notes with visible content."
+      },
+      "changes": [],
+      "uncertainty": "No actual review has been performed in this interface example."
+    }
+  ]
+}

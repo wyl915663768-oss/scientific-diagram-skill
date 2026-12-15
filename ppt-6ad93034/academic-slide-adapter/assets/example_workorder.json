@@ -1,0 +1,17 @@
+{
+  "example_only": true,
+  "not_an_official_workorder": true,
+  "case_id": "synthetic-interface-example",
+  "mode": "create",
+  "total_slide_count": 2,
+  "duration_seconds": 120,
+  "audience": "Synthetic academic audience placeholder",
+  "language": "en",
+  "target_template": "template.pptx",
+  "preserve_sources": true,
+  "output_formats": [
+    "pptx",
+    "pdf",
+    "png"
+  ]
+}
