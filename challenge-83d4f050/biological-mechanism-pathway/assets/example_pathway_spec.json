@@ -1,0 +1,53 @@
+{
+  "schema_version": "2.0",
+  "title": "SYNTHETIC biological pathway interface",
+  "description": "Synthetic compartment, transmembrane, relation and abundance-encoding fixture; not scientific evidence.",
+  "canvas": {"width": 1200, "height": 760, "background": "#FFFFFF"},
+  "font": {"family": "Arial, Helvetica, sans-serif", "size": 19},
+  "groups": [
+    {"id": "extracellular", "label": "Extracellular", "x": 40, "y": 65, "width": 1120, "height": 145, "contains": ["ligand"], "source_ids": ["SYNTHETIC"]},
+    {"id": "cytosol", "label": "Cytosol", "x": 40, "y": 320, "width": 570, "height": 250, "contains": ["kinase", "tf_cytosol"], "source_ids": ["SYNTHETIC"]},
+    {"id": "nucleus", "label": "Nucleus", "x": 650, "y": 320, "width": 510, "height": 250, "contains": ["tf_nuclear", "target_gene"], "source_ids": ["SYNTHETIC"]}
+  ],
+  "membranes": [
+    {"id": "plasma_membrane", "label": "Plasma membrane", "orientation": "horizontal", "x": 40, "y": 240, "width": 1120, "height": 60, "source_ids": ["SYNTHETIC"]}
+  ],
+  "encodings": [
+    {"id": "abundance", "label": "Synthetic abundance", "channel": "fill", "mode": "categorical", "source_ids": ["SYNTHETIC"],
+     "items": [
+       {"value": "low", "label": "Low", "color": "#DEEBF7"},
+       {"value": "high", "label": "High", "color": "#9ECAE1"}
+     ]}
+  ],
+  "nodes": [
+    {"id": "ligand", "label": "Ligand L", "entity_type": "small_molecule", "x": 240, "y": 115, "width": 120, "height": 70, "shape": "ellipse", "group": "extracellular", "fill": "#FDD0A2", "source_ids": ["SYNTHETIC"]},
+    {"id": "receptor", "label": "Receptor R", "entity_type": "receptor", "identifiers": ["SYN-R"], "x": 225, "y": 215, "width": 150, "height": 110, "shape": "rect", "transmembrane": true, "membrane_id": "plasma_membrane", "fill": "#C7E9C0", "source_ids": ["SYNTHETIC"]},
+    {"id": "kinase", "label": "Kinase K", "entity_type": "protein", "x": 225, "y": 390, "width": 150, "height": 80, "group": "cytosol", "encodings": [{"id": "abundance", "value": "high"}], "source_ids": ["SYNTHETIC"]},
+    {"id": "tf_cytosol", "label": "TF\n(cytosolic)", "entity_type": "protein", "x": 430, "y": 390, "width": 140, "height": 80, "group": "cytosol", "encodings": [{"id": "abundance", "value": "low"}], "source_ids": ["SYNTHETIC"]},
+    {"id": "tf_nuclear", "label": "TF\n(nuclear)", "entity_type": "protein", "x": 700, "y": 390, "width": 140, "height": 80, "group": "nucleus", "encodings": [{"id": "abundance", "value": "high"}], "source_ids": ["SYNTHETIC"]},
+    {"id": "target_gene", "label": "Target gene G", "entity_type": "gene", "font_style": "italic", "x": 930, "y": 390, "width": 170, "height": 80, "shape": "rect", "group": "nucleus", "encodings": [{"id": "abundance", "value": "low"}], "source_ids": ["SYNTHETIC"]}
+  ],
+  "edges": [
+    {"id": "r_bind", "from": "ligand", "to": "receptor", "relation": "binding", "source_ids": ["SYNTHETIC"]},
+    {"id": "r_activate", "from": "receptor", "to": "kinase", "relation": "activation", "color": "#0072B2", "source_ids": ["SYNTHETIC"]},
+    {"id": "r_phosphorylate", "from": "kinase", "to": "tf_cytosol", "relation": "phosphorylation", "color": "#6A51A3", "source_ids": ["SYNTHETIC"]},
+    {"id": "r_transport", "from": "tf_cytosol", "to": "tf_nuclear", "relation": "transport", "color": "#008B8B", "source_ids": ["SYNTHETIC"]},
+    {"id": "r_gene", "from": "tf_nuclear", "to": "target_gene", "relation": "activation", "color": "#0072B2", "source_ids": ["SYNTHETIC"]}
+  ],
+  "annotations": [
+    {"id": "synthetic", "text": "SYNTHETIC INTERFACE — NOT SCIENTIFIC EVIDENCE", "x": 45, "y": 38, "font_size": 20, "weight": "bold", "role": "panel_label"}
+  ],
+  "legend": [
+    {"id": "leg-binding", "label": "Binding", "relation": "binding"},
+    {"id": "leg-activation", "label": "Activation", "relation": "activation"},
+    {"id": "leg-phosphorylation", "label": "Phosphorylation (P)", "relation": "phosphorylation"},
+    {"id": "leg-transport", "label": "Transport", "relation": "transport"}
+  ],
+  "legend_x": 45,
+  "legend_y": 700,
+  "encoding_legend_x": 45,
+  "encoding_legend_y": 625,
+  "sources": [
+    {"id": "SYNTHETIC", "path": "example_pathway_source.md", "locator": "All synthetic fixture bullets", "version": "2.0"}
+  ]
+}

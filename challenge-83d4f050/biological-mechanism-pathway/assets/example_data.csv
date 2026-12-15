@@ -1,0 +1,5 @@
+condition,response,group
+before,0,control
+after,1.5,control
+before,0.5,treated
+after,2.0,treated

@@ -1,0 +1,41 @@
+{
+  "schema_version": "1.1",
+  "sources": [
+    {
+      "source_id": "SYNTHETIC",
+      "path": "example_source.md",
+      "version": "1.0",
+      "sha256": "7209ba329a86018281df736e361ae2cba88ae1db9e4e77560dc5b62e66e1ecbb",
+      "locators": ["Preparation stage", "Reaction and collection stage"]
+    }
+  ],
+  "entities": [
+    {"entity_id": "feed", "source_label": "synthetic feed reservoir", "display_label": "Feed reservoir", "entity_type": "equipment", "step_number": null, "source_ids": ["SYNTHETIC"], "locator": "Preparation stage, sentence 1", "inferred": false, "required": true},
+    {"entity_id": "pump", "source_label": "synthetic pump", "display_label": "Pump", "entity_type": "step", "step_number": "1", "source_ids": ["SYNTHETIC"], "locator": "Preparation stage, sentence 3", "inferred": false, "required": true},
+    {"entity_id": "controller", "source_label": "synthetic controller", "display_label": "Controller", "entity_type": "equipment", "step_number": null, "source_ids": ["SYNTHETIC"], "locator": "Preparation stage, final sentence", "inferred": false, "required": true},
+    {"entity_id": "reactor", "source_label": "synthetic reactor", "display_label": "Reactor", "entity_type": "step", "step_number": "2", "source_ids": ["SYNTHETIC"], "locator": "Reaction and collection stage, sentence 2", "inferred": false, "required": true},
+    {"entity_id": "collector", "source_label": "synthetic collector", "display_label": "Collector", "entity_type": "step", "step_number": "3", "source_ids": ["SYNTHETIC"], "locator": "Reaction and collection stage, sentence 3-4", "inferred": false, "required": true}
+  ],
+  "interfaces": [
+    {"interface_id": "feed.outlet", "entity_id": "feed", "source_label": "outlet", "display_label": "outlet", "source_ids": ["SYNTHETIC"], "locator": "Preparation stage, sentence 1", "inferred": false},
+    {"interface_id": "feed.return", "entity_id": "feed", "source_label": "return", "display_label": "return", "source_ids": ["SYNTHETIC"], "locator": "Preparation stage, sentence 1", "inferred": false},
+    {"interface_id": "pump.inlet", "entity_id": "pump", "source_label": "inlet", "display_label": "inlet", "source_ids": ["SYNTHETIC"], "locator": "Preparation stage, sentence 3", "inferred": false},
+    {"interface_id": "pump.outlet", "entity_id": "pump", "source_label": "outlet", "display_label": "outlet", "source_ids": ["SYNTHETIC"], "locator": "Preparation stage, sentence 3", "inferred": false},
+    {"interface_id": "pump.control", "entity_id": "pump", "source_label": "control", "display_label": "control", "source_ids": ["SYNTHETIC"], "locator": "Preparation stage, sentence 3", "inferred": false},
+    {"interface_id": "controller.signal", "entity_id": "controller", "source_label": "control signal", "display_label": "signal", "source_ids": ["SYNTHETIC"], "locator": "Preparation stage, final sentence", "inferred": false},
+    {"interface_id": "reactor.inlet", "entity_id": "reactor", "source_label": "inlet", "display_label": "inlet", "source_ids": ["SYNTHETIC"], "locator": "Reaction and collection stage, sentence 2", "inferred": false},
+    {"interface_id": "reactor.product", "entity_id": "reactor", "source_label": "product", "display_label": "product", "source_ids": ["SYNTHETIC"], "locator": "Reaction and collection stage, sentence 2", "inferred": false},
+    {"interface_id": "reactor.recycle", "entity_id": "reactor", "source_label": "recycle", "display_label": "recycle", "source_ids": ["SYNTHETIC"], "locator": "Reaction and collection stage, sentence 2", "inferred": false},
+    {"interface_id": "collector.inlet", "entity_id": "collector", "source_label": "inlet", "display_label": "inlet", "source_ids": ["SYNTHETIC"], "locator": "Reaction and collection stage, sentence 3", "inferred": false}
+  ],
+  "relations": [
+    {"relation_id": "assembly-1", "subject": "feed", "object": "pump", "type": "assembly", "directed": false, "from_interface": "feed.outlet", "to_interface": "pump.inlet", "conditions": null, "qualifier": "assembly only; no material direction stated", "source_ids": ["SYNTHETIC"], "locator": "Preparation stage, sentence 2", "inferred": false, "required": true},
+    {"relation_id": "flow-1", "subject": "pump", "object": "reactor", "type": "material", "directed": true, "from_interface": "pump.outlet", "to_interface": "reactor.inlet", "conditions": null, "qualifier": null, "source_ids": ["SYNTHETIC"], "locator": "Reaction and collection stage, sentence 1", "inferred": false, "required": true},
+    {"relation_id": "flow-2", "subject": "reactor", "object": "collector", "type": "material", "directed": true, "from_interface": "reactor.product", "to_interface": "collector.inlet", "conditions": null, "qualifier": null, "source_ids": ["SYNTHETIC"], "locator": "Reaction and collection stage, sentence 3", "inferred": false, "required": true},
+    {"relation_id": "control-1", "subject": "controller", "object": "pump", "type": "signal", "directed": true, "from_interface": "controller.signal", "to_interface": "pump.control", "conditions": null, "qualifier": null, "source_ids": ["SYNTHETIC"], "locator": "Preparation stage, final sentence", "inferred": false, "required": true},
+    {"relation_id": "recycle-1", "subject": "reactor", "object": "feed", "type": "recycle", "directed": true, "from_interface": "reactor.recycle", "to_interface": "feed.return", "conditions": null, "qualifier": null, "source_ids": ["SYNTHETIC"], "locator": "Reaction and collection stage, sentence 5", "inferred": false, "required": true}
+  ],
+  "data_mappings": [],
+  "constraints": {"width": 1200, "height": 720, "formats": ["svg", "png", "pdf"], "font": "Arial", "color_space": null, "other": ["SYNTHETIC interface example only"]},
+  "issues": []
+}

@@ -1,0 +1,28 @@
+{
+  "schema_version": "2.0",
+  "sources": [
+    {"source_id": "SYNTHETIC", "path": "example_pathway_source.md", "version": "2.0", "locators": ["All synthetic fixture bullets"]}
+  ],
+  "entities": [
+    {"entity_id": "plasma_membrane", "source_label": "Plasma membrane", "display_label": "Plasma membrane", "entity_type": "membrane", "step_number": null, "source_ids": ["SYNTHETIC"], "locator": "bullet 1", "inferred": false, "required": true},
+    {"entity_id": "ligand", "source_label": "Ligand L", "display_label": "Ligand L", "entity_type": "small_molecule", "step_number": null, "source_ids": ["SYNTHETIC"], "locator": "bullet 1", "inferred": false, "required": true},
+    {"entity_id": "receptor", "source_label": "Receptor R", "display_label": "Receptor R", "entity_type": "receptor", "identifiers": ["SYN-R"], "membrane_id": "plasma_membrane", "step_number": null, "source_ids": ["SYNTHETIC"], "locator": "bullet 1", "inferred": false, "required": true},
+    {"entity_id": "kinase", "source_label": "Kinase K", "display_label": "Kinase K", "entity_type": "protein", "step_number": null, "source_ids": ["SYNTHETIC"], "locator": "bullets 2-3 and 6", "inferred": false, "required": true},
+    {"entity_id": "tf_cytosol", "source_label": "cytosolic TF", "display_label": "TF\n(cytosolic)", "entity_type": "protein", "step_number": null, "source_ids": ["SYNTHETIC"], "locator": "bullets 3-4 and 6", "inferred": false, "required": true},
+    {"entity_id": "tf_nuclear", "source_label": "nuclear TF", "display_label": "TF\n(nuclear)", "entity_type": "protein", "step_number": null, "source_ids": ["SYNTHETIC"], "locator": "bullets 4-6", "inferred": false, "required": true},
+    {"entity_id": "target_gene", "source_label": "Target gene G", "display_label": "Target gene G", "entity_type": "gene", "step_number": null, "source_ids": ["SYNTHETIC"], "locator": "bullets 5-6", "inferred": false, "required": true}
+  ],
+  "interfaces": [],
+  "relations": [
+    {"relation_id": "r_bind", "subject": "ligand", "object": "receptor", "type": "binding", "directed": false, "conditions": null, "qualifier": null, "source_ids": ["SYNTHETIC"], "locator": "bullet 1", "inferred": false, "required": true},
+    {"relation_id": "r_activate", "subject": "receptor", "object": "kinase", "type": "activation", "directed": true, "conditions": null, "qualifier": null, "source_ids": ["SYNTHETIC"], "locator": "bullet 2", "inferred": false, "required": true},
+    {"relation_id": "r_phosphorylate", "subject": "kinase", "object": "tf_cytosol", "type": "phosphorylation", "directed": true, "conditions": null, "qualifier": "no activation implied", "source_ids": ["SYNTHETIC"], "locator": "bullet 3", "inferred": false, "required": true},
+    {"relation_id": "r_transport", "subject": "tf_cytosol", "object": "tf_nuclear", "type": "transport", "directed": true, "conditions": null, "qualifier": "two localization states", "source_ids": ["SYNTHETIC"], "locator": "bullet 4", "inferred": false, "required": true},
+    {"relation_id": "r_gene", "subject": "tf_nuclear", "object": "target_gene", "type": "activation", "directed": true, "conditions": null, "qualifier": null, "source_ids": ["SYNTHETIC"], "locator": "bullet 5", "inferred": false, "required": true}
+  ],
+  "data_mappings": [
+    {"element_id": "abundance", "source_ids": ["SYNTHETIC"], "locator": "bullet 6", "fields": {"channel": "fill", "value": "synthetic abundance category"}, "unit": "categorical; no physical unit", "transform": "none"}
+  ],
+  "constraints": {"width": 1200, "height": 760, "formats": ["svg", "png", "pdf"], "font": "Arial with actual fallback recorded", "color_space": null, "other": ["SYNTHETIC interface example only"]},
+  "issues": []
+}

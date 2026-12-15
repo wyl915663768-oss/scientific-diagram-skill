@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.1",
+  "sources": [
+    {
+      "source_id": "SYNTHETIC",
+      "path": "example_spec.json",
+      "version": "1.0",
+      "locators": ["Bundled synthetic nodes, relations, group and legend declarations"]
+    }
+  ],
+  "entities": [
+    {"entity_id": "a", "source_label": "Entity A", "display_label": "Entity A", "entity_type": "synthetic entity", "step_number": null, "source_ids": ["SYNTHETIC"], "locator": "nodes[0]", "inferred": false, "required": true},
+    {"entity_id": "b", "source_label": "Entity B", "display_label": "Entity B", "entity_type": "synthetic entity", "step_number": null, "source_ids": ["SYNTHETIC"], "locator": "nodes[1]", "inferred": false, "required": true},
+    {"entity_id": "c", "source_label": "Entity C", "display_label": "Entity C", "entity_type": "synthetic entity", "step_number": null, "source_ids": ["SYNTHETIC"], "locator": "nodes[2]", "inferred": false, "required": true}
+  ],
+  "interfaces": [],
+  "relations": [
+    {"relation_id": "r1", "subject": "a", "object": "b", "type": "activation", "directed": true, "conditions": "synthetic only", "qualifier": null, "source_ids": ["SYNTHETIC"], "locator": "edges[0]", "inferred": false, "required": true},
+    {"relation_id": "r2", "subject": "c", "object": "b", "type": "inhibition", "directed": true, "conditions": "synthetic only", "qualifier": null, "source_ids": ["SYNTHETIC"], "locator": "edges[1]", "inferred": false, "required": true}
+  ],
+  "data_mappings": [],
+  "constraints": {"formats": ["svg"], "other": ["SYNTHETIC interface example only"]},
+  "issues": []
+}

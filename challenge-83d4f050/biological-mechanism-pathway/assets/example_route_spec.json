@@ -1,0 +1,75 @@
+{
+  "schema_version": "1.1",
+  "route_type": "mixed",
+  "title": "SYNTHETIC apparatus and technical-route interface example",
+  "description": "Synthetic source-bound example with assembly, material flow, control signal, numbered steps and recycle; not an official case.",
+  "canvas": {"width": 1200, "height": 720, "background": "#ffffff"},
+  "font": {"family": "Arial, Helvetica, sans-serif", "size": 18},
+  "sources": [
+    {"id": "SYNTHETIC", "path": "example_source.md", "locator": "Preparation stage and Reaction and collection stage", "version": "1.0"}
+  ],
+  "lanes": [
+    {"id": "preparation", "label": "SYNTHETIC preparation", "x": 40, "y": 95, "width": 440, "height": 465, "source_ids": ["SYNTHETIC"]},
+    {"id": "reaction", "label": "SYNTHETIC reaction and collection", "x": 520, "y": 95, "width": 620, "height": 465, "source_ids": ["SYNTHETIC"]}
+  ],
+  "nodes": [
+    {
+      "id": "feed", "label": "Feed reservoir", "kind": "equipment", "x": 75, "y": 235, "width": 170, "height": 86, "lane": "preparation", "step_number": null,
+      "ports": [
+        {"id": "outlet", "label": "outlet", "side": "right", "offset": 0.5, "source_ids": ["SYNTHETIC"]},
+        {"id": "return", "label": "return", "side": "left", "offset": 0.5, "show_label": true, "source_ids": ["SYNTHETIC"]}
+      ],
+      "source_ids": ["SYNTHETIC"]
+    },
+    {
+      "id": "pump", "label": "Pump", "kind": "step", "x": 295, "y": 235, "width": 155, "height": 86, "lane": "preparation", "step_number": "1",
+      "ports": [
+        {"id": "inlet", "label": "inlet", "side": "left", "offset": 0.5, "source_ids": ["SYNTHETIC"]},
+        {"id": "outlet", "label": "outlet", "side": "right", "offset": 0.5, "source_ids": ["SYNTHETIC"]},
+        {"id": "control", "label": "control", "side": "bottom", "offset": 0.5, "source_ids": ["SYNTHETIC"]}
+      ],
+      "source_ids": ["SYNTHETIC"]
+    },
+    {
+      "id": "controller", "label": "Controller", "kind": "equipment", "x": 285, "y": 410, "width": 175, "height": 75, "lane": "preparation", "step_number": null,
+      "ports": [
+        {"id": "signal", "label": "signal", "side": "top", "offset": 0.5, "source_ids": ["SYNTHETIC"]}
+      ],
+      "source_ids": ["SYNTHETIC"]
+    },
+    {
+      "id": "reactor", "label": "Reactor", "kind": "step", "x": 580, "y": 230, "width": 180, "height": 96, "lane": "reaction", "step_number": "2",
+      "ports": [
+        {"id": "inlet", "label": "inlet", "side": "left", "offset": 0.5, "source_ids": ["SYNTHETIC"]},
+        {"id": "product", "label": "product", "side": "right", "offset": 0.5, "source_ids": ["SYNTHETIC"]},
+        {"id": "recycle", "label": "recycle", "side": "bottom", "offset": 0.5, "source_ids": ["SYNTHETIC"]}
+      ],
+      "source_ids": ["SYNTHETIC"]
+    },
+    {
+      "id": "collector", "label": "Collector", "kind": "step", "x": 875, "y": 230, "width": 175, "height": 96, "lane": "reaction", "step_number": "3",
+      "ports": [
+        {"id": "inlet", "label": "inlet", "side": "left", "offset": 0.5, "source_ids": ["SYNTHETIC"]}
+      ],
+      "source_ids": ["SYNTHETIC"]
+    }
+  ],
+  "edges": [
+    {"id": "assembly-1", "from": "feed", "to": "pump", "kind": "assembly", "direction": "none", "from_port": "outlet", "to_port": "inlet", "waypoints": [], "source_ids": ["SYNTHETIC"]},
+    {"id": "flow-1", "from": "pump", "to": "reactor", "kind": "material", "direction": "forward", "from_port": "outlet", "to_port": "inlet", "waypoints": [], "source_ids": ["SYNTHETIC"]},
+    {"id": "flow-2", "from": "reactor", "to": "collector", "kind": "material", "direction": "forward", "from_port": "product", "to_port": "inlet", "waypoints": [], "label": "product", "source_ids": ["SYNTHETIC"]},
+    {"id": "control-1", "from": "controller", "to": "pump", "kind": "signal", "direction": "forward", "from_port": "signal", "to_port": "control", "waypoints": [], "source_ids": ["SYNTHETIC"]},
+    {"id": "recycle-1", "from": "reactor", "to": "feed", "kind": "recycle", "direction": "forward", "from_port": "recycle", "to_port": "return", "waypoints": [[670, 525], [55, 525], [55, 278]], "label": "return", "source_ids": ["SYNTHETIC"]}
+  ],
+  "annotations": [
+    {"id": "synthetic-title", "text": "SYNTHETIC — apparatus/route interface example", "x": 40, "y": 45, "role": "panel_label", "font_size": 23, "weight": "bold"}
+  ],
+  "legend": [
+    {"id": "legend-assembly", "kind": "assembly", "label": "Physical assembly"},
+    {"id": "legend-material", "kind": "material", "label": "Material flow"},
+    {"id": "legend-signal", "kind": "signal", "label": "Control signal"},
+    {"id": "legend-recycle", "kind": "recycle", "label": "Return stream"}
+  ],
+  "legend_x": 40,
+  "legend_y": 630
+}

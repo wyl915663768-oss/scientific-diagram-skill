@@ -1,0 +1,11 @@
+{
+  "operations": [
+    {
+      "op": "set_text",
+      "id": "node-a-label",
+      "text": "A (edited)",
+      "reason": "Demonstrate an ID-addressed text edit on the synthetic example",
+      "source_ids": ["SYNTHETIC"]
+    }
+  ]
+}
