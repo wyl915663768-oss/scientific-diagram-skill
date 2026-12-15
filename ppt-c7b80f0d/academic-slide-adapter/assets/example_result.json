@@ -1,0 +1,31 @@
+{
+  "example_only": true,
+  "illustrative_not_executed": true,
+  "not_an_official_case_or_score": true,
+  "case_id": "synthetic-interface-example",
+  "status": "partial",
+  "summary": "Synthetic output-shape illustration only; no PPTX, PDF, scientific result, or render is claimed to exist.",
+  "editable_deck": "/app/output/presentation.pptx",
+  "evidence_map": {
+    "s01": [
+      {
+        "source_id": "paper",
+        "locator": "synthetic example, Abstract placeholder"
+      }
+    ],
+    "s02": [
+      {
+        "source_id": "paper",
+        "locator": "synthetic example, Fig. 1 placeholder"
+      }
+    ]
+  },
+  "render_record": {
+    "path": "/app/output/rendered/render-report.json",
+    "status": "pending",
+    "checked": false
+  },
+  "uncertainty": [
+    "All referenced inputs are placeholders requiring replacement with actual case materials."
+  ]
+}
