@@ -30,8 +30,8 @@
   "edges": [
     {"id": "r_bind", "from": "ligand", "to": "receptor", "relation": "binding", "source_ids": ["SYNTHETIC"]},
     {"id": "r_activate", "from": "receptor", "to": "kinase", "relation": "activation", "color": "#0072B2", "source_ids": ["SYNTHETIC"]},
-    {"id": "r_phosphorylate", "from": "kinase", "to": "tf_cytosol", "relation": "phosphorylation", "color": "#6A51A3", "source_ids": ["SYNTHETIC"]},
-    {"id": "r_transport", "from": "tf_cytosol", "to": "tf_nuclear", "relation": "transport", "color": "#008B8B", "source_ids": ["SYNTHETIC"]},
+    {"id": "r_phosphorylate", "from": "kinase", "to": "tf_cytosol", "relation": "phosphorylation", "color": "#6A51A3", "qualifier_disposition": "The phosphorylation label and distinct relation legend explicitly make no activation claim.", "source_ids": ["SYNTHETIC"]},
+    {"id": "r_transport", "from": "tf_cytosol", "to": "tf_nuclear", "relation": "transport", "color": "#008B8B", "qualifier_disposition": "Separate cytosolic and nuclear node labels and the transport edge represent the two localization states.", "source_ids": ["SYNTHETIC"]},
     {"id": "r_gene", "from": "tf_nuclear", "to": "target_gene", "relation": "activation", "color": "#0072B2", "source_ids": ["SYNTHETIC"]}
   ],
   "annotations": [

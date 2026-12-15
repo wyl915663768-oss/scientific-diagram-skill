@@ -225,6 +225,9 @@ def main():
                 if other_children:
                     raise ValueError(f"operation {index}: text target has non-tspan children; choose a precise run")
                 if direct_runs:
+                    if ((element.text and element.text.strip())
+                            or any(run.tail and run.tail.strip() for run in direct_runs)):
+                        raise ValueError(f"operation {index}: mixed direct text/tspan content requires run-specific edits")
                     if len(direct_runs) != len(new_lines):
                         raise ValueError(
                             f"operation {index}: source has {len(direct_runs)} tspans but replacement has "
@@ -238,6 +241,8 @@ def main():
                 else:
                     element.text = new_text
                     record["text_run_strategy"] = "direct_text_replacement"
+                if "".join(text_content(element).split()) != "".join(new_text.split()):
+                    raise ValueError(f"operation {index}: actual whole-element text differs from requested replacement")
                 record["after"] = new_text
             elif op in {"set_attribute", "remove_attribute"}:
                 raw_name = operation.get("name")
@@ -271,9 +276,11 @@ def main():
         embedded_resources = embed_linked_resources(root, source_path)
         ET.indent(root, space="  ")
         edited = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+        # Reparse exactly the bytes that will be published, rejecting malformed
+        # attribute names, control characters, and unsafe active content.
+        parse_svg(edited)
         if sha256(source_path.read_bytes()) != original_hash:
             raise RuntimeError("source file changed during editing; refusing success")
-        write_atomic(output_path, edited)
         new_tag_counts = Counter(local_name(element.tag) for element in root.iter())
         manifest = {
             "status": "complete",
@@ -295,9 +302,23 @@ def main():
             },
             "visual_check": "required; not performed by editor"
         }
-        write_atomic(manifest_path, (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
-        if sha256(source_path.read_bytes()) != original_hash:
-            raise RuntimeError("source file changed while writing outputs; refusing success")
+        previous_output = output_path.read_bytes() if output_path.exists() else None
+        previous_manifest = manifest_path.read_bytes() if manifest_path.exists() else None
+        try:
+            write_atomic(output_path, edited)
+            write_atomic(manifest_path, (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+            if sha256(source_path.read_bytes()) != original_hash:
+                raise RuntimeError("source file changed while writing outputs; refusing success")
+        except Exception:
+            if previous_output is None:
+                output_path.unlink(missing_ok=True)
+            else:
+                write_atomic(output_path, previous_output)
+            if previous_manifest is None:
+                manifest_path.unlink(missing_ok=True)
+            else:
+                write_atomic(manifest_path, previous_manifest)
+            raise
         print(json.dumps({"status": "complete", "output": str(output_path), "changes": len(records), "manifest": str(manifest_path)}))
         return 0
     except (OSError, ValueError, RuntimeError, json.JSONDecodeError, UnicodeError) as exc:

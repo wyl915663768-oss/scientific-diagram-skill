@@ -16,6 +16,7 @@ Use actual installed capabilities; do not install dependencies during normal cas
 python3 --version
 command -v inkscape || true
 command -v rsvg-convert || true
+command -v soffice || command -v libreoffice || true
 command -v pdftotext || true
 command -v pdftoppm || true
 command -v pdfinfo || true
@@ -24,13 +25,13 @@ command -v fc-list || true
 python3 -c 'import importlib.util; print({m: importlib.util.find_spec(m) is not None for m in ["cairosvg", "matplotlib", "numpy", "PIL"]})'
 ```
 
-Core evidence, SVG construction/editing, and audits use Python's standard library. PNG/PDF export requires an actually working CairoSVG, Inkscape, or `rsvg-convert`. Chart generation requires existing Matplotlib and NumPy. Record observed versions and command outcomes in manifests.
+Core evidence, SVG construction/editing, and audits use Python's standard library. PNG/PDF export requires an actually working CairoSVG, Inkscape, `rsvg-convert`, or LibreOffice. A CairoSVG package import can fail when its native Cairo library is absent; record that probe and use a working fallback. Set `SVG_LIBREOFFICE` when LibreOffice is not on `PATH`. Chart generation requires existing Matplotlib and NumPy. Record observed versions and command outcomes in manifests.
 
 For fonts, inspect the installed requested family. If absent, choose a readable installed fallback and record requested and actual families. `pdffonts` can inspect the produced PDF; if it is unavailable, embedding is `not_checked`, not passed. Chinese text requires an actual glyph/readability inspection, not only a font-family declaration.
 
 ## Initialize and update `result.json`
 
-The initializer recognizes JSON Schema `properties`/`required`, a `fields` list or mapping, a list of names/objects with `name`, and a plain field mapping. Inspect unrecognized contracts manually. Required nested objects are initialized recursively and arrays begin as empty arrays; remaining placeholder nulls are not evidence of completion. Existing results are never overwritten by initialization. The delivery audit recursively checks contract `type`, `required`, `properties`, array `items`, and `enum`; in-progress/partial placeholders remain distinguishable from a complete typed result.
+The initializer recognizes JSON Schema `properties`/`required`, a `fields` list or mapping, a list of names/objects with `name`, and a plain field mapping. Inspect unrecognized contracts manually. Required nested objects are initialized recursively and arrays begin as empty arrays; remaining placeholder nulls are not evidence of completion. Existing results are never overwritten by initialization. The delivery audit recursively checks contract `type`, `required`, `properties`, array `items`, and `enum`. The finalizer also validates candidate contract values before commit: absent scalar exports use an empty string only when that preserves a required string type, while nullable fields remain null and arrays remain arrays.
 
 Merge the original contract with this common shape rather than replacing it:
 
@@ -92,7 +93,7 @@ Merge the original contract with this common shape rather than replacing it:
 }
 ```
 
-When `own16rubric` is supplied, preserve it exactly in the result and never use it to fabricate a score. Preserve required nesting, status vocabulary, and field types from the case contract even when they differ from the common example.
+When `own16rubric` is supplied, preserve it exactly in the result and never use it to fabricate a score. Preserve required nesting and field types from the case contract even when they differ from the common example. The automatic lifecycle uses string `summary` and the fixed status vocabulary shown above. If a custom contract gives either field an incompatible type or enum, inspect and map that field manually, then validate it independently; do not claim that the automatic finalizer supports arbitrary lifecycle vocabularies.
 
 Use null only when the contract permits and the field genuinely does not apply. Keep failed checks and the outcome of later retries; do not erase a useful failure record. Artifact records may be paths or objects with `path` and `sha256`. Hashes must refer to the final file, not an earlier candidate.
 
@@ -134,7 +135,7 @@ Otherwise use `partial`, `blocked`, or `failed` and explain the precise limit. S
 
 ## Automatic finalization and hash-bound reviews
 
-`finalize_result.py` derives artifact paths/hashes, sources, element mappings, data mappings, edit changes, and check states from actual files. When declared by the original contract, it also populates `editable_source`, `export_artifact`, `content_map`, `compliance_checks` and `exceptions` with their corresponding actual records; it does not leave these fields as unconditional placeholders. It copies external specifications/evidence/reviews into the result directory, preserves the case contract and `own16rubric`, rejects stale manifests or export hashes, and is idempotent. Required PNG/PDF formats are derived from `evidence.constraints.formats` and recorded in `checks.export.required_formats`; missing or failed required exports retain successful files but force a noncomplete status. Inspect custom fields whose contract semantics cannot be inferred. Use `--topology-not-applicable` only for chart/edit deliveries that have no route/schematic topology audit. For an edit manifest containing `operations_sha256`, include the actual operations file with `--extra-artifact edit_operations=/app/work/edits.json`; the complete delivery audit requires that hash to resolve to a declared current artifact. The script never performs scientific or visual judgment.
+`finalize_result.py` derives artifact paths/hashes, sources, element mappings, data mappings, edit changes, and check states from actual files. When declared by the original contract, it also populates `editable_source`, `export_artifact`, `content_map`, `compliance_checks` and `exceptions` with their corresponding actual records; it does not leave these fields as unconditional placeholders. It stages external specifications/evidence/reviews, validates original field types, rejects stale manifests or export hashes, commits one generation only after all checks, and restores touched files on commit failure. Repeated execution is idempotent. Required PNG/PDF formats are derived only from the explicit `evidence.constraints.formats` and recorded in `checks.export.required_formats`; the presence of an export report never adds a requirement. Missing or failed required exports retain successful files but force a noncomplete status. Explicit SVG-only delivery can complete without PNG/PDF when its SVG scientific/visual bindings and every other gate pass. Inspect custom fields whose contract semantics cannot be inferred. Use `--topology-not-applicable` only for chart/edit deliveries that have no route/schematic topology audit. For an edit manifest containing `operations_sha256`, include the actual operations file with `--extra-artifact edit_operations=/app/work/edits.json`; the complete delivery audit requires that hash to resolve to the declared operations artifact and scientific review. The script never performs scientific or visual judgment.
 
 A scientific review binds its result to the exact resolved specification and editable SVG, and lists every verified entity, interface, relation, data mapping, lane/group, and scientific annotation:
 
@@ -148,7 +149,7 @@ A scientific review binds its result to the exact resolved specification and edi
 }
 ```
 
-A visual review binds inspection to both final export hashes:
+A visual review binds inspection to every requested final export hash; for SVG-only delivery, include `svg_sha256` instead of inventing PNG/PDF fields:
 
 ```json
 {
@@ -161,7 +162,7 @@ A visual review binds inspection to both final export hashes:
 
 Missing reviews, unverified elements/data mappings, unresolved evidence-ledger issues, stale review/audit hashes, failed audits, missing exports, and unresolved manual uncertainty produce `partial` with actionable entries. A report's machine status is not a substitute for these reviews. `checks.structural` remains `external` with a `delivery-audit.json` pointer because the independent structural verdict is produced after finalization; it is not represented as passed before that audit exists. Run `audit_delivery.py` after every finalization and rerun finalization after any artifact or specification change.
 
-The delivery audit validates strict PNG chunk CRC/IEND structure and uses `pdftoppm` to render the first PDF page when available; unavailable inspection tools are reported as `not_checked`, never as passes. It also requires complete sources/evidence to have actual locators and hashes, checks SVG semantic IDs against evidence records, and verifies that specification/SVG/export/review hashes inside JSON reports resolve to current declared artifacts. `blocked` and `failed` results may have no figure artifacts. Use `--downgrade-on-error` to atomically replace a rejected `complete` status with `partial` if a parseable SVG remains or `failed` otherwise; the audit writes an actionable uncertainty and still exits nonzero. After corrections, rerun finalization to clear generated audit uncertainty and produce fresh review bindings.
+The delivery audit validates PNG chunks, CRC/IEND, zlib decompression and scanline lengths, and uses `pdftoppm` to render the first PDF page. A required PDF without available rendered readback cannot pass as complete; `pdfinfo`/`pdffonts` remain separately `not_checked` when unavailable. It requires complete sources/evidence to have actual locators and hashes, checks SVG semantic IDs against evidence records, independently derives required formats from the current evidence ledger, and binds each review/audit field to its designated current specification, SVG, evidence ledger, operations file, or export rather than accepting globally interchangeable hashes. Scientific `verified_elements` must exactly cover current evidence element IDs, and scientific/visual reports must be distinct. Audit output path and hardlink aliases of sources/artifacts are rejected without writing. Every partial/blocked/failed result needs an actionable unresolved uncertainty. Use `--downgrade-on-error` to atomically replace a rejected `complete` status with `partial` if a parseable SVG remains or `failed` otherwise; the audit writes an actionable uncertainty and still exits nonzero. After corrections, rerun finalization to clear generated audit uncertainty and produce fresh review bindings.
 
 ## GitHub metadata
 

@@ -22,8 +22,8 @@
     {"id": "c", "label": "Entity C", "x": 640, "y": 150, "width": 160, "height": 75, "shape": "rounded_rect", "group": "system", "fill": "#f7e4ef", "source_ids": ["SYNTHETIC"]}
   ],
   "edges": [
-    {"id": "r1", "from": "a", "to": "b", "relation": "activation", "source_ids": ["SYNTHETIC"]},
-    {"id": "r2", "from": "c", "to": "b", "relation": "inhibition", "source_ids": ["SYNTHETIC"]}
+    {"id": "r1", "from": "a", "to": "b", "relation": "activation", "label": "synthetic only", "source_ids": ["SYNTHETIC"]},
+    {"id": "r2", "from": "c", "to": "b", "relation": "inhibition", "label": "synthetic only", "source_ids": ["SYNTHETIC"]}
   ],
   "annotations": [
     {"id": "panel", "text": "SYNTHETIC EXAMPLE", "x": 45, "y": 40, "font_size": 22, "weight": "bold", "role": "panel_label"}

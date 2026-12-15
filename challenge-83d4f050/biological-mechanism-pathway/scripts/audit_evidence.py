@@ -102,6 +102,14 @@ def main():
         entities = indexed(evidence.get("entities"), "entity_id", "entities", errors)
         relations = indexed(evidence.get("relations"), "relation_id", "relations", errors)
         interfaces = indexed(evidence.get("interfaces", []), "interface_id", "interfaces", errors)
+        for collection_name, records, id_key in (
+            ("entity", entities, "entity_id"),
+            ("relation", relations, "relation_id"),
+            ("interface", interfaces, "interface_id"),
+        ):
+            for record_id, record in records.items():
+                if not isinstance(record.get("locator"), str) or not record["locator"].strip():
+                    errors.append(f"{collection_name} {record_id} lacks a precise source locator")
         used_entities = {item.get("id") for item in spec.get("membranes", []) if isinstance(item, dict)}
         used_relations, used_interfaces = set(), set()
         issue_elements = {element_id for issue in evidence.get("issues", []) if isinstance(issue, dict) and not issue.get("resolved")
@@ -158,7 +166,7 @@ def main():
                     errors.append(f"node {entity_id} identifiers differ from evidence")
                 if node.get("membrane_id") is not None and node.get("membrane_id") != entity.get("membrane_id"):
                     errors.append(f"node {entity_id} membrane_id differs from evidence")
-                if node.get("step_number") != entity.get("step_number"): 
+                if node.get("step_number") != entity.get("step_number"):
                     errors.append(f"node {entity_id} step_number differs from evidence")
                 if entity.get("inferred"):
                     message = f"node {entity_id} is inferred and must remain qualified and nonmaterial or be excluded"
@@ -174,6 +182,8 @@ def main():
                     if interface.get("entity_id") != entity_id:
                         errors.append(f"interface {interface_id} entity_id mismatch")
                     compare_sources(interface_id, port.get("source_ids"), interface.get("source_ids"), errors)
+                    if interface.get("inferred") and interface_id not in issue_elements:
+                        errors.append(f"interface {interface_id} is inferred without an unresolved issue")
             for entity_id, entity in entities.items():
                 if entity_id not in used_entities:
                     message = f"ledger entity {entity_id} is not displayed"
@@ -211,6 +221,16 @@ def main():
                 directed = edge.get("direction", "forward") != "none" if "direction" in edge else relation_type not in {"association", "binding"}
                 if bool(relation.get("directed")) != directed:
                     errors.append(f"relation {relation_id} directed flag differs from geometry")
+                for evidence_key, disposition_key in (("conditions", "condition_disposition"), ("qualifier", "qualifier_disposition")):
+                    qualifier = relation.get(evidence_key)
+                    if qualifier:
+                        visible_in_label = str(qualifier) in str(edge.get("label", ""))
+                        disposition = edge.get(disposition_key)
+                        if not visible_in_label and (not isinstance(disposition, str) or not disposition.strip()):
+                            errors.append(
+                                f"relation {relation_id} {evidence_key} are not represented; "
+                                f"put the exact text in the edge label or record {disposition_key}"
+                            )
                 for key, node_id, port_value in (
                     ("from_interface", edge.get("from"), edge.get("from_port")),
                     ("to_interface", edge.get("to"), edge.get("to_port"))
@@ -267,6 +287,8 @@ def main():
                 used_entities.add(membrane_id)
                 details["entities"].append({"element_id": membrane_id, "kind": "membrane"})
                 compare_sources(membrane_id, membrane.get("source_ids"), entity.get("source_ids"), errors)
+                if entity.get("entity_type") != "membrane":
+                    errors.append(f"membrane {membrane_id} must have evidence entity_type 'membrane'")
                 if membrane.get("label") != entity.get("display_label"):
                     errors.append(f"membrane {membrane_id} display_label differs from evidence")
             for encoding in spec.get("encodings", []):
@@ -278,6 +300,9 @@ def main():
                 compare_sources(encoding_id, encoding.get("source_ids"), mapping.get("source_ids"), errors)
                 if mapping.get("fields", {}).get("channel") != encoding.get("channel"):
                     errors.append(f"encoding {encoding_id} channel differs from evidence data_mapping")
+                for required_field in ("locator", "unit", "transform"):
+                    if not isinstance(mapping.get(required_field), str) or not mapping[required_field].strip():
+                        errors.append(f"encoding {encoding_id} data_mapping lacks nonempty {required_field}")
                 details["data_mappings"].append(mapping)
         report = {
             "status": "passed" if not errors else "failed", "errors": errors, "warnings": warnings,

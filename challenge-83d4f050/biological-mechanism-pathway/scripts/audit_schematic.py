@@ -71,16 +71,8 @@ def expected_path(edge, nodes):
         control = ((source_center[0] + target_center[0]) / 2 - dy * curve,
                    (source_center[1] + target_center[1]) / 2 + dx * curve)
         start, end = boundary_point(source, control), boundary_point(target, control)
-        if edge["relation"] == "inhibition":
-            tx, ty = end[0] - control[0], end[1] - control[1]
-            length = math.hypot(tx, ty)
-            end = (end[0] - tx / length * 6, end[1] - ty / length * 6)
         return "Q", (start, control, end)
     start, end = boundary_point(source, target_center), boundary_point(target, source_center)
-    if edge["relation"] == "inhibition":
-        tx, ty = end[0] - start[0], end[1] - start[1]
-        length = math.hypot(tx, ty)
-        end = (end[0] - tx / length * 6, end[1] - ty / length * 6)
     return "L", (start, end)
 
 
@@ -210,6 +202,13 @@ def main():
         root = ET.fromstring(raw)
         if local_name(root.tag) != "svg":
             raise ValueError("artifact root is not SVG")
+        canvas = spec.get("canvas", {})
+        canvas_width, canvas_height = float(canvas["width"]), float(canvas["height"])
+        expected_viewbox = f"0 0 {fmt(canvas_width)} {fmt(canvas_height)}"
+        if (not math.isclose(float(root.get("width", "nan")), canvas_width, abs_tol=0.01)
+                or not math.isclose(float(root.get("height", "nan")), canvas_height, abs_tol=0.01)
+                or root.get("viewBox") != expected_viewbox):
+            errors.append("SVG canvas width/height/viewBox differ from specification")
         elements = {}
         for element in root.iter():
             element_id = element.get("id")
@@ -240,8 +239,12 @@ def main():
                 errors.append(f"node {node_id} uses undeclared sources")
             if element.get("data-entity-type") != node.get("entity_type"):
                 errors.append(f"node {node_id} entity type metadata mismatch")
-            if element.get("data-identifiers", "").split() != node.get("identifiers", []):
-                errors.append(f"node {node_id} identifier metadata mismatch")
+            try:
+                actual_identifiers = json.loads(element.get("data-identifiers", "[]"))
+            except json.JSONDecodeError:
+                actual_identifiers = None
+            if actual_identifiers != node.get("identifiers", []):
+                errors.append(f"node {node_id} identifier metadata mismatch; expected JSON array")
             if element.get("data-membrane-id") != node.get("membrane_id"):
                 errors.append(f"node {node_id} membrane metadata mismatch")
             if (element.get("data-transmembrane") == "true") != bool(node.get("transmembrane")):
@@ -279,6 +282,19 @@ def main():
             label = elements.get(f"node-{node_id}-label")
             if label is None or normalized_text(label) != "".join(str(node["label"]).split()):
                 errors.append(f"node {node_id} visible label differs from specification")
+            elif label.get("font-style", "normal") != str(node.get("font_style", "normal")):
+                errors.append(f"node {node_id} gene/protein font style differs from specification")
+            if (float(resolved_node_spec["x"]) < 0 or float(resolved_node_spec["y"]) < 0
+                    or float(resolved_node_spec["x"]) + float(resolved_node_spec["width"]) > canvas_width
+                    or float(resolved_node_spec["y"]) + float(resolved_node_spec["height"]) > canvas_height):
+                errors.append(f"node {node_id} extends outside the declared canvas")
+        resolved_node_list = list(resolved_nodes.values())
+        for first_index, first in enumerate(resolved_node_list):
+            for second in resolved_node_list[first_index + 1:]:
+                overlap_x = min(float(first["x"]) + float(first["width"]), float(second["x"]) + float(second["width"])) - max(float(first["x"]), float(second["x"]))
+                overlap_y = min(float(first["y"]) + float(first["height"]), float(second["y"]) + float(second["height"])) - max(float(first["y"]), float(second["y"]))
+                if overlap_x > 0.01 and overlap_y > 0.01:
+                    errors.append(f"nodes {first['id']} and {second['id']} overlap")
         actual_nodes = {element_id for element_id, element in elements.items()
                         if element_id.startswith("node-") and element.get("data-entity-id")}
         for extra in sorted(actual_nodes - expected_nodes):
@@ -301,6 +317,21 @@ def main():
                 errors.append(f"group {group_id} containment differs from specification")
             if element.get("data-source-ids") != " ".join(group.get("source_ids", [])):
                 errors.append(f"group {group_id} source metadata mismatch")
+            boundary = elements.get(f"group-{group_id}-boundary")
+            if boundary is None:
+                errors.append(f"group {group_id} boundary is missing")
+            else:
+                for attribute in ("x", "y", "width", "height"):
+                    if not math.isclose(float(boundary.get(attribute, "nan")), float(group[attribute]), abs_tol=0.02):
+                        errors.append(f"group {group_id} boundary {attribute} mismatch")
+            group_label = elements.get(f"group-{group_id}-label")
+            expected_group_label = group.get("label", group_id)
+            if group_label is None or normalized_text(group_label) != "".join(str(expected_group_label).split()):
+                errors.append(f"group {group_id} visible label differs from specification")
+            if (float(group["x"]) < 0 or float(group["y"]) < 0
+                    or float(group["x"]) + float(group["width"]) > canvas_width
+                    or float(group["y"]) + float(group["height"]) > canvas_height):
+                errors.append(f"group {group_id} extends outside the declared canvas")
         actual_groups = {element_id for element_id, element in elements.items()
                          if element_id.startswith("group-") and element.get("data-group-id")}
         for extra in sorted(actual_groups - expected_groups):
@@ -328,10 +359,45 @@ def main():
                     actual_value = band.get(attribute)
                     if actual_value is None or not math.isclose(float(actual_value), float(membrane[attribute]), abs_tol=0.02, rel_tol=0):
                         errors.append(f"membrane {membrane_id} geometry {attribute} mismatch")
+            midline = elements.get(f"membrane-{membrane_id}-midline")
+            if membrane["orientation"] == "horizontal":
+                mid = float(membrane["y"]) + float(membrane["height"]) / 2
+                expected_d = f"M {fmt(float(membrane['x']))} {fmt(mid)} L {fmt(float(membrane['x']) + float(membrane['width']))} {fmt(mid)}"
+            else:
+                mid = float(membrane["x"]) + float(membrane["width"]) / 2
+                expected_d = f"M {fmt(mid)} {fmt(float(membrane['y']))} L {fmt(mid)} {fmt(float(membrane['y']) + float(membrane['height']))}"
+            if midline is None or midline.get("d") != expected_d:
+                errors.append(f"membrane {membrane_id} midline geometry mismatch")
+            membrane_label = elements.get(f"membrane-{membrane_id}-label")
+            if membrane_label is None or normalized_text(membrane_label) != "".join(str(membrane["label"]).split()):
+                errors.append(f"membrane {membrane_id} visible label differs from specification")
+            if (float(membrane["x"]) < 0 or float(membrane["y"]) < 0
+                    or float(membrane["x"]) + float(membrane["width"]) > canvas_width
+                    or float(membrane["y"]) + float(membrane["height"]) > canvas_height):
+                errors.append(f"membrane {membrane_id} extends outside the declared canvas")
         actual_membranes = {element_id for element_id, element in elements.items()
                             if element_id.startswith("membrane-") and element.get("data-membrane-id")}
         for extra in sorted(actual_membranes - expected_membranes):
             errors.append(f"SVG contains undeclared membrane {extra}")
+        membrane_specs = {item["id"]: item for item in spec.get("membranes", [])}
+        for node in spec.get("nodes", []):
+            membrane_id = node.get("membrane_id")
+            if not membrane_id or membrane_id not in membrane_specs:
+                continue
+            membrane = membrane_specs[membrane_id]
+            nx, ny = float(node["x"]), float(node["y"])
+            nw, nh = float(node["width"]), float(node["height"])
+            cx, cy = nx + nw / 2, ny + nh / 2
+            mx, my = float(membrane["x"]), float(membrane["y"])
+            mw, mh = float(membrane["width"]), float(membrane["height"])
+            if membrane["orientation"] == "horizontal":
+                valid = (ny < my and ny + nh > my + mh and math.isclose(cy, my + mh / 2, abs_tol=0.01)
+                         and mx <= cx <= mx + mw)
+            else:
+                valid = (nx < mx and nx + nw > mx + mw and math.isclose(cx, mx + mw / 2, abs_tol=0.01)
+                         and my <= cy <= my + mh)
+            if not valid:
+                errors.append(f"transmembrane node {node['id']} does not cross and align with membrane {membrane_id}")
 
         expected_edges = set()
         nodes = resolved_nodes
@@ -358,8 +424,33 @@ def main():
             relation_colors[relation] = expected_color
             if element.get("stroke") != expected_color:
                 errors.append(f"relation {edge_id} stroke differs from specification")
-            if not paths_match(expected_path(edge, nodes), actual_path(element.get("d"))):
+            if not math.isclose(float(element.get("stroke-width", "nan")), float(edge.get("stroke_width", 2.2)), abs_tol=0.001):
+                errors.append(f"relation {edge_id} stroke width differs from specification")
+            expected_geometry = expected_path(edge, nodes)
+            if not paths_match(expected_geometry, actual_path(element.get("d"))):
                 errors.append(f"relation {edge_id} path geometry differs from node boundaries/curve specification")
+            path_kind, path_points = expected_geometry
+            for point in path_points:
+                if not (0 <= point[0] <= canvas_width and 0 <= point[1] <= canvas_height):
+                    errors.append(f"relation {edge_id} path/control point extends outside the canvas")
+            start_point = path_points[0]
+            control_point = path_points[1] if path_kind == "Q" else None
+            end_point = path_points[-1]
+            crossed_nodes = set()
+            for sample_index in range(41):
+                t = sample_index / 40
+                if path_kind == "Q":
+                    point = ((1 - t) ** 2 * start_point[0] + 2 * (1 - t) * t * control_point[0] + t ** 2 * end_point[0],
+                             (1 - t) ** 2 * start_point[1] + 2 * (1 - t) * t * control_point[1] + t ** 2 * end_point[1])
+                else:
+                    point = (start_point[0] + t * (end_point[0] - start_point[0]), start_point[1] + t * (end_point[1] - start_point[1]))
+                for other_id, other in nodes.items():
+                    if other_id in {edge["from"], edge["to"]} or other_id in crossed_nodes:
+                        continue
+                    if (float(other["x"]) + 1 < point[0] < float(other["x"]) + float(other["width"]) - 1
+                            and float(other["y"]) + 1 < point[1] < float(other["y"]) + float(other["height"]) - 1):
+                        errors.append(f"relation {edge_id} crosses unrelated node {other_id}")
+                        crossed_nodes.add(other_id)
             if element.get("marker-end") is not None or element.get("marker-start") is not None:
                 errors.append(f"relation {edge_id} must use explicit editable endpoint geometry, not renderer-dependent SVG markers")
             expected_dash = DASH_PATTERNS.get(relation)
@@ -381,6 +472,8 @@ def main():
                     errors.append(f"relation {edge_id} endpoint marker geometry/direction differs from specification")
                 if marker.get("fill") != expected_fill or marker.get("stroke") != expected_color:
                     errors.append(f"relation {edge_id} endpoint marker style differs from {relation}")
+                if not math.isclose(float(marker.get("stroke-width", "nan")), max(1.5, float(edge.get("stroke_width", 2.2))), abs_tol=0.001):
+                    errors.append(f"relation {edge_id} endpoint marker stroke width mismatch")
                 if marker.get("data-endpoint-marker-for") != edge_id or marker.get("data-marker-relation") != relation:
                     errors.append(f"relation {edge_id} endpoint marker metadata mismatch")
         actual_edges = {element_id for element_id, element in elements.items()
@@ -403,6 +496,12 @@ def main():
             if role not in {"panel_label", "navigation", "decorative"}:
                 if element.get("data-source-ids") != " ".join(annotation.get("source_ids", [])):
                     errors.append(f"scientific annotation {annotation_id} source metadata mismatch")
+            try:
+                anchor_x, anchor_y = float(element.get("x")), float(element.get("y"))
+                if not (0 <= anchor_x <= canvas_width and 0 <= anchor_y <= canvas_height):
+                    errors.append(f"annotation {annotation_id} anchor extends outside the canvas")
+            except (TypeError, ValueError):
+                errors.append(f"annotation {annotation_id} lacks numeric canvas coordinates")
 
         used_relations = {edge["relation"] for edge in spec.get("edges", [])}
         legend_elements = [element for element in root.iter() if element.get("data-legend-relation")]
@@ -423,18 +522,32 @@ def main():
                 errors.append(f"legend {relation} lacks its explicit semantic marker")
             if element.get("stroke-dasharray") != DASH_PATTERNS.get(relation):
                 errors.append(f"legend {relation} dash encoding differs from represented relation")
+            legend_label = elements.get(f"legend-{legend_spec.get('id')}-label")
+            if legend_label is None or normalized_text(legend_label) != "".join(str(legend_spec.get("label", "")).split()):
+                errors.append(f"legend {relation} visible label differs from specification")
             if marker is not None:
                 if marker.get("data-marker-relation") != relation or marker.get("stroke") != relation_colors.get(relation):
                     errors.append(f"legend {relation} marker semantics/color differ from represented relation")
+                if not math.isclose(float(marker.get("stroke-width", "nan")), 2.2, abs_tol=0.001):
+                    errors.append(f"legend {relation} marker stroke width mismatch")
                 expected_fill = "none" if relation in {"transport", "inhibition"} else relation_colors.get(relation)
                 if marker.get("fill") != expected_fill:
                     errors.append(f"legend {relation} marker fill differs from represented relation")
         encoding_elements = [element for element in root.iter() if element.get("data-encoding-id")]
         expected_encoding_swatches = []
         for encoding in spec.get("encodings", []):
+            encoding_label = elements.get(f"encoding-{encoding['id']}-label")
+            if encoding_label is None or normalized_text(encoding_label) != "".join(str(encoding["label"]).split()):
+                errors.append(f"encoding {encoding['id']} visible legend label differs from specification")
             entries = encoding.get("items", []) if encoding.get("mode", "categorical") == "categorical" else encoding.get("stops", [])
-            for entry in entries:
+            for entry_index, entry in enumerate(entries):
                 expected_encoding_swatches.append((encoding, entry))
+                entry_label = elements.get(f"encoding-{encoding['id']}-item-{entry_index}-label")
+                expected_entry_label = entry.get("label")
+                if expected_entry_label is None:
+                    expected_entry_label = f"{entry['value']:g}" if isinstance(entry["value"], (int, float)) else str(entry["value"])
+                if entry_label is None or normalized_text(entry_label) != "".join(str(expected_entry_label).split()):
+                    errors.append(f"encoding {encoding['id']}={entry['value']} visible entry label mismatch")
         details["encodings"] = [f"{encoding['id']}={entry['value']}" for encoding, entry in expected_encoding_swatches]
         if len(encoding_elements) != len(expected_encoding_swatches):
             errors.append("encoding legend swatch count differs from declared categories/stops")
@@ -456,6 +569,17 @@ def main():
                     errors.append(f"encoding legend {encoding['id']}={entry['value']} visible color mismatch")
             if encoding["channel"] == "stroke_width" and not math.isclose(float(swatch.get("stroke-width", "nan")), float(expected_style), abs_tol=0.001):
                 errors.append(f"encoding legend {encoding['id']}={entry['value']} visible width mismatch")
+            if encoding["channel"] == "width" and not math.isclose(float(swatch.get("width", "nan")), float(expected_style), abs_tol=0.001):
+                errors.append(f"encoding legend {encoding['id']}={entry['value']} swatch width mismatch")
+            if encoding["channel"] == "height" and not math.isclose(float(swatch.get("height", "nan")), float(expected_style), abs_tol=0.001):
+                errors.append(f"encoding legend {encoding['id']}={entry['value']} swatch height mismatch")
+            try:
+                sx, sy = float(swatch.get("x")), float(swatch.get("y"))
+                sw, sh = float(swatch.get("width")), float(swatch.get("height"))
+                if sx < 0 or sy < 0 or sx + sw > canvas_width or sy + sh > canvas_height:
+                    errors.append(f"encoding legend {encoding['id']}={entry['value']} swatch extends outside the canvas")
+            except (TypeError, ValueError):
+                errors.append(f"encoding legend {encoding['id']}={entry['value']} swatch lacks numeric geometry")
         warnings.extend(f"builder: {warning}" for warning in manifest.get("warnings", []))
         report = {
             "status": "passed" if not errors else "failed", "errors": errors, "warnings": warnings,

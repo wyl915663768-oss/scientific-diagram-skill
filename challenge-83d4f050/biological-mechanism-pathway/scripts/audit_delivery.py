@@ -161,6 +161,8 @@ def check_png(path):
     offset = 8
     saw_idat = False
     saw_iend = False
+    idat_parts = []
+    png_header = None
     while offset + 12 <= len(raw):
         length = struct.unpack(">I", raw[offset:offset + 4])[0]
         kind = raw[offset + 4:offset + 8]
@@ -177,6 +179,7 @@ def check_png(path):
             width, height = struct.unpack(">II", payload[:8])
             if width == 0 or height == 0:
                 raise ValueError("zero PNG dimension")
+            png_header = struct.unpack(">IIBBBBB", payload)
             result["width_px"], result["height_px"] = width, height
         elif kind == b"pHYs" and length == 9:
             x_ppu, y_ppu, unit = struct.unpack(">IIB", payload)
@@ -185,6 +188,7 @@ def check_png(path):
                 result["dpi_xy"] = [x_ppu * 0.0254, y_ppu * 0.0254]
         elif kind == b"IDAT":
             saw_idat = True
+            idat_parts.append(payload)
         elif kind == b"IEND":
             if length != 0 or end != len(raw):
                 raise ValueError("invalid PNG IEND or trailing data")
@@ -194,6 +198,49 @@ def check_png(path):
             break
     if "width_px" not in result or not saw_idat or not saw_iend:
         raise ValueError("PNG lacks required nonzero IHDR dimensions, IDAT, or IEND")
+    try:
+        decompressor = zlib.decompressobj()
+        pixels = decompressor.decompress(b"".join(idat_parts)) + decompressor.flush()
+        if not decompressor.eof or decompressor.unused_data:
+            raise ValueError("truncated or trailing PNG compressed data")
+    except zlib.error as exc:
+        raise ValueError(f"invalid PNG IDAT zlib stream: {exc}") from exc
+    width, height, bit_depth, color_type, compression, filter_method, interlace = png_header
+    if compression != 0 or filter_method != 0:
+        raise ValueError("unsupported PNG compression or filter method")
+    channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(color_type)
+    allowed_depths = {0: {1, 2, 4, 8, 16}, 2: {8, 16}, 3: {1, 2, 4, 8},
+                      4: {8, 16}, 6: {8, 16}}
+    if channels is None or bit_depth not in allowed_depths[color_type]:
+        raise ValueError("invalid PNG color-type/bit-depth combination")
+    if interlace not in {0, 1}:
+        raise ValueError("invalid PNG interlace method")
+
+    def validate_pass(pass_width, pass_height, offset):
+        if pass_width == 0 or pass_height == 0:
+            return offset
+        row_bytes = (pass_width * channels * bit_depth + 7) // 8
+        pass_length = pass_height * (row_bytes + 1)
+        if offset + pass_length > len(pixels):
+            raise ValueError("PNG decompressed scanlines are truncated for IHDR/interlace passes")
+        for row in range(pass_height):
+            if pixels[offset + row * (row_bytes + 1)] > 4:
+                raise ValueError("PNG contains an invalid row filter")
+        return offset + pass_length
+
+    if interlace == 0:
+        offset = validate_pass(width, height, 0)
+    else:
+        offset = 0
+        adam7 = ((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4),
+                 (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2))
+        for start_x, start_y, step_x, step_y in adam7:
+            pass_width = (width - start_x + step_x - 1) // step_x if width > start_x else 0
+            pass_height = (height - start_y + step_y - 1) // step_y if height > start_y else 0
+            offset = validate_pass(pass_width, pass_height, offset)
+    if offset != len(pixels):
+        raise ValueError("PNG decompressed scanline length differs from IHDR/interlace passes")
+    result["pixel_stream_validated"] = True
     return result
 
 
@@ -255,6 +302,7 @@ def main():
     output_path = Path(args.output).resolve()
     case_path = Path(args.case).resolve()
     result_path = Path(args.result).resolve()
+    unsafe_output = False
     for name, input_path in (("case", case_path), ("result", result_path)):
         if output_path == input_path or (output_path.exists() and input_path.exists() and os.path.samefile(output_path, input_path)):
             print(f"error: audit output must differ from {name} input", file=sys.stderr)
@@ -264,6 +312,40 @@ def main():
         result = json.loads(result_path.read_text(encoding="utf-8"))
         if not isinstance(result, dict):
             raise ValueError("result root must be an object")
+        # Preflight every declared reference before detailed parsing. A malformed
+        # early record must not prevent discovery of a later protected alias.
+        alias_candidates = []
+        raw_sources = result.get("sources", [])
+        if isinstance(raw_sources, list):
+            for index, source in enumerate(raw_sources):
+                if isinstance(source, dict) and isinstance(source.get("path"), str):
+                    alias_candidates.append((f"sources[{index}]", source["path"]))
+        alias_candidates.extend(collect_artifacts(result.get("artifacts", {})))
+        delivery_value = result.get("artifacts", {}).get("delivery_audit") if isinstance(result.get("artifacts"), dict) else None
+        delivery_path = Path(delivery_value) if isinstance(delivery_value, str) else None
+        if delivery_path is not None and not delivery_path.is_absolute():
+            delivery_path = result_path.parent / delivery_path
+        for label, raw_reference, *_ in alias_candidates:
+            try:
+                reference = Path(raw_reference)
+                if not reference.is_absolute():
+                    reference = result_path.parent / reference
+                reference = reference.resolve()
+                aliases_output = (reference == output_path or (reference.exists() and output_path.exists()
+                                  and os.path.samefile(reference, output_path)))
+                allowed_current_audit = (label == "artifacts.delivery_audit" or
+                                         (label.startswith("artifacts.audits[") and delivery_path is not None
+                                          and reference == delivery_path.resolve()))
+                if aliases_output and not allowed_current_audit:
+                    errors.append(f"audit output aliases declared source/artifact {label}: {reference}")
+                    unsafe_output = True
+            except (OSError, TypeError, ValueError):
+                # Detailed validation reports malformed references without
+                # weakening the output overwrite guard.
+                continue
+        if unsafe_output:
+            print("error: refusing to write an audit over a declared source or artifact", file=sys.stderr)
+            return 2
         expected_id = case.get("case_id", case.get("id"))
         if result.get("case_id") != expected_id:
             errors.append(f"case_id mismatch: expected {expected_id!r}, got {result.get('case_id')!r}")
@@ -313,6 +395,14 @@ def main():
                           if not isinstance(item, dict) or not item.get("resolved")]
             if unresolved:
                 errors.append("complete result contains unresolved uncertainty entries")
+        elif status in {"partial", "blocked", "failed"}:
+            uncertainties = result.get("uncertainty", [])
+            actionable = [item for item in uncertainties if isinstance(item, dict)
+                          and item.get("resolved") is False
+                          and all(isinstance(item.get(key), str) and item[key].strip()
+                                  for key in ("kind", "detail", "impact", "resolution"))]
+            if not actionable:
+                errors.append("partial/blocked/failed result lacks an actionable unresolved uncertainty record")
 
         source_ids = set()
         for index, source in enumerate(result.get("sources", []) if isinstance(result.get("sources"), list) else []):
@@ -335,6 +425,11 @@ def main():
                 resolved_source = Path(source_path)
                 if not resolved_source.is_absolute():
                     resolved_source = result_path.parent / resolved_source
+                resolved_source = resolved_source.resolve()
+                if (output_path == resolved_source or (output_path.exists() and resolved_source.exists()
+                        and os.path.samefile(output_path, resolved_source))):
+                    errors.append(f"audit output aliases declared source {source_id}: {resolved_source}")
+                    unsafe_output = True
                 if resolved_source.is_file():
                     actual_hash = file_hash(resolved_source)
                     record = {"source_id": source_id, "path": str(resolved_source), "actual_sha256": actual_hash}
@@ -379,8 +474,20 @@ def main():
             record = {"field": label, "path": str(path)}
             details["artifacts"].append(record)
             suffixes.add(path.suffix.lower())
-            if path == output_path:
+            aliases_output = (path == output_path or (path.exists() and output_path.exists()
+                              and os.path.samefile(path, output_path)))
+            delivery_value = result.get("artifacts", {}).get("delivery_audit")
+            delivery_path = Path(delivery_value) if isinstance(delivery_value, str) else None
+            if delivery_path is not None and not delivery_path.is_absolute():
+                delivery_path = result_path.parent / delivery_path
+            is_audit_list_entry = (label.startswith("artifacts.audits[") and delivery_path is not None
+                                   and path == delivery_path.resolve())
+            if aliases_output and (label == "artifacts.delivery_audit" or is_audit_list_entry):
                 record["status"] = "current audit; will be written"
+                continue
+            if aliases_output:
+                errors.append(f"audit output aliases declared artifact {label}: {path}")
+                unsafe_output = True
                 continue
             if not path.is_file() or path.stat().st_size == 0:
                 errors.append(f"artifact missing or empty: {label} -> {path}")
@@ -416,10 +523,37 @@ def main():
                     details["pdf"].append({"path": str(path), **check_pdf(path)})
                 except (ValueError, subprocess.SubprocessError) as exc:
                     errors.append(f"{path.name}: {exc}")
+        if unsafe_output:
+            print("error: refusing to write an audit over a declared source or artifact", file=sys.stderr)
+            return 2
+        def declared_artifact_path(role):
+            raw_value = result.get("artifacts", {}).get(role)
+            raw_path = raw_value.get("path") if isinstance(raw_value, dict) else raw_value
+            if not isinstance(raw_path, str) or not raw_path:
+                return None
+            path = Path(raw_path)
+            return (path if path.is_absolute() else result_path.parent / path).resolve()
+
+        required_formats = set()
+        evidence_payload = None
         if status == "complete":
+            evidence_path = declared_artifact_path("evidence_ledger")
+            try:
+                evidence_payload = json.loads(evidence_path.read_text(encoding="utf-8"))
+                formats = evidence_payload.get("constraints", {}).get("formats")
+                if not isinstance(formats, list) or not formats:
+                    raise ValueError("formats are not explicitly declared")
+                normalized = [str(fmt).lower().lstrip(".") for fmt in formats]
+                if any(fmt not in {"svg", "png", "pdf"} for fmt in normalized) or len(normalized) != len(set(normalized)):
+                    raise ValueError("formats contain unsupported or duplicate entries")
+                required_formats = set(normalized) & {"png", "pdf"}
+            except Exception as exc:
+                errors.append(f"cannot derive required formats from current evidence ledger: {exc}")
             for field in ("editable_source", "exports", "export_artifact"):
                 if field not in fields:
                     continue
+                if field in {"exports", "export_artifact"} and not required_formats:
+                    continue  # SVG-only delivery is represented by editable_source.
                 references = collect_artifacts(result.get(field), field)
                 if not references:
                     errors.append(f"complete contract field {field} has no artifact reference")
@@ -431,22 +565,24 @@ def main():
                         errors.append(f"contract artifact is absent from artifacts or missing: {label} -> {reference}")
             export_check = result.get("checks", {}).get("export", {}) if isinstance(result.get("checks"), dict) else {}
             declared_required = export_check.get("required_formats") if isinstance(export_check, dict) else None
-            if declared_required is None:
-                declared_required = ["png", "pdf"]
-            elif not isinstance(declared_required, list) or any(fmt not in {"png", "pdf"} for fmt in declared_required):
-                errors.append("checks.export.required_formats must be an array containing only png/pdf")
-                declared_required = ["png", "pdf"]
+            if declared_required != sorted(required_formats):
+                errors.append("checks.export.required_formats does not match the current evidence constraints")
             required_suffixes = [(".svg", "editable SVG")] + [
-                (f".{fmt}", f"{fmt.upper()} export") for fmt in declared_required if fmt in {"png", "pdf"}
+                (f".{fmt}", f"{fmt.upper()} export") for fmt in sorted(required_formats)
             ]
             for suffix, label in required_suffixes:
                 if suffix not in suffixes:
                     errors.append(f"complete result lacks required {label}")
+            if "pdf" in required_formats:
+                for pdf_check in details["pdf"]:
+                    if pdf_check.get("pdftoppm", {}).get("status") == "not_checked":
+                        errors.append(f"{Path(pdf_check['path']).name}: complete PDF requires actual rendered readback")
         if not artifacts and status not in {"in_progress", "blocked", "failed"}:
             errors.append("no artifact paths declared")
 
         current_hashes = set(artifact_hashes.values())
         source_hashes = {item["actual_sha256"] for item in details["source_files"]}
+        json_payloads = {}
         for raw_path, actual_hash in artifact_hashes.items():
             path = Path(raw_path)
             if path.suffix.lower() != ".json":
@@ -459,6 +595,7 @@ def main():
             if not isinstance(payload, dict):
                 errors.append(f"JSON audit/manifest root must be an object: {path.name}")
                 continue
+            json_payloads[str(path)] = payload
             binding = {"path": str(path), "fields": []}
             details["json_bindings"].append(binding)
             for key in ("svg_sha256", "output_sha256", "input_sha256", "spec_sha256",
@@ -488,6 +625,88 @@ def main():
                         if item.get("sha256") and item["sha256"] not in current_hashes:
                             message = f"{path.name}: exports[{index}] hash is not a current declared export"
                             (errors if status == "complete" else warnings).append(message)
+        if status == "complete":
+            spec_path = declared_artifact_path("specification")
+            editable_path = declared_artifact_path("editable_source")
+            evidence_path = declared_artifact_path("evidence_ledger")
+            spec_hash = artifact_hashes.get(str(spec_path))
+            editable_hash = artifact_hashes.get(str(editable_path))
+            evidence_hash = artifact_hashes.get(str(evidence_path))
+            for role, actual_hash in (("specification", spec_hash), ("editable_source", editable_hash),
+                                      ("evidence_ledger", evidence_hash)):
+                if actual_hash is None:
+                    errors.append(f"complete result lacks a readable designated {role} artifact")
+
+            def linked_check_payload(check_name):
+                check = result.get("checks", {}).get(check_name, {})
+                report_value = check.get("report") if isinstance(check, dict) else None
+                if not isinstance(report_value, str) or not report_value:
+                    errors.append(f"complete {check_name} check lacks a report pointer")
+                    return None, None
+                report_path = Path(report_value)
+                report_path = (report_path if report_path.is_absolute() else result_path.parent / report_path).resolve()
+                payload = json_payloads.get(str(report_path))
+                if payload is None:
+                    errors.append(f"complete {check_name} report is missing, unreadable, or not a declared JSON artifact: {report_path}")
+                return payload, report_path
+
+            scientific_payload, scientific_path = linked_check_payload("scientific")
+            visual_payload, visual_path = linked_check_payload("visual")
+            if scientific_path is not None and scientific_path == visual_path:
+                errors.append("scientific and visual checks must reference distinct review reports")
+            if scientific_payload is not None:
+                if scientific_payload.get("spec_sha256") != spec_hash:
+                    errors.append("scientific review is not bound specifically to the current specification")
+                if scientific_payload.get("svg_sha256") != editable_hash:
+                    errors.append("scientific review is not bound specifically to the current editable SVG")
+                verified = scientific_payload.get("verified_elements")
+                if not isinstance(verified, list) or set(verified) != evidence_ids or len(verified) != len(set(verified)):
+                    errors.append("scientific review verified_elements must exactly cover current evidence element IDs")
+                operations_path = declared_artifact_path("edit_operations")
+                if operations_path is not None:
+                    operations_hash = artifact_hashes.get(str(operations_path))
+                    if scientific_payload.get("operations_sha256") != operations_hash:
+                        errors.append("scientific review is not bound to the current edit operations")
+            if visual_payload is not None:
+                for fmt in sorted(required_formats or {"svg"}):
+                    target_path = editable_path if fmt == "svg" else declared_artifact_path(f"preview_{fmt}")
+                    expected_hash = artifact_hashes.get(str(target_path))
+                    if target_path is None or expected_hash is None:
+                        errors.append(f"visual review lacks its designated current {fmt.upper()} artifact")
+                    elif not visual_payload.get(f"{fmt}_sha256") or visual_payload.get(f"{fmt}_sha256") != expected_hash:
+                        errors.append(f"visual review is not bound specifically to the current {fmt.upper()} artifact")
+            evidence_report, _ = linked_check_payload("evidence")
+            if evidence_report is not None:
+                if evidence_report.get("spec_sha256") != spec_hash:
+                    errors.append("evidence audit is not bound specifically to the current specification")
+                if evidence_report.get("evidence_sha256") != evidence_hash:
+                    errors.append("evidence audit is not bound specifically to the current evidence ledger")
+            topology_check = result.get("checks", {}).get("topology", {})
+            if topology_check.get("status") == "passed":
+                topology_report_path = topology_check.get("report")
+                topology_report = json_payloads.get(str((result_path.parent / topology_report_path).resolve())) if topology_report_path else None
+                if topology_report is None or topology_report.get("svg_sha256") != editable_hash:
+                    errors.append("topology audit is not bound specifically to the current editable SVG")
+            export_check = result.get("checks", {}).get("export", {})
+            export_report_path = export_check.get("report") if isinstance(export_check, dict) else None
+            if required_formats:
+                export_report = json_payloads.get(str((result_path.parent / export_report_path).resolve())) if export_report_path else None
+                if export_report is None or export_report.get("input_sha256") != editable_hash:
+                    errors.append("export report is not bound specifically to the current editable SVG")
+                else:
+                    export_entries = export_report.get("exports", [])
+                    if not isinstance(export_entries, list):
+                        errors.append("export report exports must be an array")
+                        export_entries = []
+                    for fmt in sorted(required_formats):
+                        expected_path = declared_artifact_path(f"preview_{fmt}")
+                        expected_hash = artifact_hashes.get(str(expected_path))
+                        matching = [item for item in export_entries if isinstance(item, dict)
+                                    and str(item.get("format", "")).lower().lstrip(".") == fmt]
+                        if expected_hash is None:
+                            errors.append(f"export report lacks its designated current {fmt.upper()} artifact")
+                        if len(matching) != 1 or matching[0].get("status") != "complete" or matching[0].get("sha256") != expected_hash:
+                            errors.append(f"export report entry is not bound specifically to the current {fmt.upper()} export")
         downgraded_from_complete = False
         if args.downgrade_on_error and status == "complete" and errors:
             svg_usable = any(not item.get("errors") for item in details["svg"])
@@ -521,6 +740,9 @@ def main():
     except Exception as exc:
         report = {"status": "failed", "delivery_complete": False,
                   "errors": [f"audit could not read inputs: {exc}"], "warnings": warnings, "details": details}
+    if unsafe_output:
+        print("error: refusing to write an audit over a declared source or artifact", file=sys.stderr)
+        return 2
     try:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_json(output_path, report)

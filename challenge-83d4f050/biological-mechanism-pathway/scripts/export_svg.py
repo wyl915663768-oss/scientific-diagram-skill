@@ -17,6 +17,8 @@ import time
 import xml.etree.ElementTree as ET
 import zlib
 
+from audit_delivery import check_png
+
 
 def sha256(path):
     digest = hashlib.sha256()
@@ -124,25 +126,29 @@ def choose_renderer():
         executable = shutil.which(name)
         if executable:
             available[name] = executable
-    if requested in {"inkscape", "rsvg-convert"}:
+    libreoffice = os.environ.get("SVG_LIBREOFFICE") or shutil.which("soffice") or shutil.which("libreoffice")
+    if libreoffice and Path(libreoffice).is_file() and os.access(libreoffice, os.X_OK):
+        available["libreoffice"] = libreoffice
+    if requested in {"inkscape", "rsvg-convert", "libreoffice"}:
         if requested not in available:
             raise ValueError(f"SVG_RENDERER={requested!r} is unavailable; detected: {sorted(available)}")
         return requested, available, probe_errors
     try:
         module = importlib.import_module("cairosvg")
         available["cairosvg"] = getattr(module, "__version__", "unknown")
-    except (ImportError, OSError) as exc:
-        probe_errors["cairosvg"] = str(exc)
+    except Exception as exc:
+        # Optional renderer import failures must not prevent Inkscape/rsvg fallback.
+        probe_errors["cairosvg"] = f"{type(exc).__name__}: {exc}"
     if requested:
         if requested not in available:
             detail = probe_errors.get(requested)
             suffix = f": {detail}" if detail else f"; detected: {sorted(available)}"
             raise ValueError(f"SVG_RENDERER={requested!r} is unavailable{suffix}")
         return requested, available, probe_errors
-    for name in ("cairosvg", "inkscape", "rsvg-convert"):
+    for name in ("cairosvg", "inkscape", "rsvg-convert", "libreoffice"):
         if name in available:
             return name, available, probe_errors
-    raise ValueError("no supported SVG renderer; need CairoSVG, Inkscape, or rsvg-convert")
+    raise ValueError("no supported SVG renderer; need CairoSVG, Inkscape, rsvg-convert, or LibreOffice")
 
 
 def render_one(renderer, source, target, fmt, dpi, timeout):
@@ -175,7 +181,7 @@ def render_one(renderer, source, target, fmt, dpi, timeout):
             detail = run_command(command, timeout)
             if detail["returncode"] != 0:
                 raise RuntimeError(f"Inkscape exited {detail['returncode']}: {detail['stderr']}")
-        else:
+        elif renderer == "rsvg-convert":
             executable = shutil.which("rsvg-convert")
             command = [executable, "-f", fmt, "-o", str(temporary)]
             if fmt == "png":
@@ -184,13 +190,30 @@ def render_one(renderer, source, target, fmt, dpi, timeout):
             detail = run_command(command, timeout)
             if detail["returncode"] != 0:
                 raise RuntimeError(f"rsvg-convert exited {detail['returncode']}: {detail['stderr']}")
+        elif renderer == "libreoffice":
+            executable = os.environ.get("SVG_LIBREOFFICE") or shutil.which("soffice") or shutil.which("libreoffice")
+            with tempfile.TemporaryDirectory(prefix="libreoffice-svg-", dir=target.parent) as directory:
+                conversion_dir = Path(directory)
+                conversion_source = conversion_dir / Path(source).name
+                shutil.copy2(source, conversion_source)
+                profile = conversion_dir / "profile"
+                command = [executable, f"-env:UserInstallation={profile.as_uri()}", "--headless",
+                           "--convert-to", fmt, "--outdir", str(conversion_dir), str(conversion_source)]
+                detail = run_command(command, timeout)
+                generated = conversion_dir / f"{conversion_source.stem}.{fmt}"
+                if detail["returncode"] != 0 or not generated.is_file():
+                    raise RuntimeError(f"LibreOffice exited {detail['returncode']}: {detail['stderr']}")
+                os.replace(generated, temporary)
+            detail["dpi_applied"] = False
+        else:
+            raise ValueError(f"unsupported renderer {renderer!r}")
         if not temporary.exists() or temporary.stat().st_size == 0:
             raise RuntimeError("renderer produced no nonempty output")
         if fmt == "png":
-            dimensions = png_dimensions(temporary)
-            inspection = {"width_px": dimensions[0], "height_px": dimensions[1]}
+            inspection = check_png(temporary)
         else:
             inspection = pdf_check(temporary)
+        inspection["dpi_applied"] = renderer != "libreoffice" if fmt == "png" else None
         os.replace(temporary, target)
         temporary = None
         return {
@@ -230,12 +253,18 @@ def main():
     output_dir = Path(args.output_dir).resolve()
     report_path = Path(args.report).resolve()
     formats = [fmt for fmt, selected in (("png", args.png), ("pdf", args.pdf)) if selected]
+    targets = [output_dir / f"{basename}.{fmt}" for fmt in formats]
+    unsafe_report = False
+    for protected in (source, *targets):
+        if (report_path == protected or (report_path.exists() and protected.exists()
+                and os.path.samefile(report_path, protected))):
+            unsafe_report = True
+            break
     results = []
     started = time.monotonic()
     try:
         if not source.is_file() or source.stat().st_size == 0:
             raise ValueError(f"input SVG is missing or empty: {source}")
-        targets = [output_dir / f"{basename}.{fmt}" for fmt in formats]
         assert_distinct_paths((("input", source), ("report", report_path),
                                *[(f"{fmt} output", target) for fmt, target in zip(formats, targets)]))
         preflight_svg(source)
@@ -244,7 +273,7 @@ def main():
         renderer, available, probe_errors = choose_renderer()
         requested = os.environ.get("SVG_RENDERER")
         candidates = [renderer] if requested else [renderer] + [
-            name for name in ("cairosvg", "inkscape", "rsvg-convert") if name in available and name != renderer
+            name for name in ("cairosvg", "inkscape", "rsvg-convert", "libreoffice") if name in available and name != renderer
         ]
         for fmt in formats:
             attempts = []
@@ -288,6 +317,8 @@ def main():
             "runtime": {"python": platform.python_version()}, "exports": results, "error": str(exc)
         }
         try:
+            if unsafe_report:
+                raise OSError("refusing to write a failure report over the input or an export")
             report_path.parent.mkdir(parents=True, exist_ok=True)
             report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         except OSError:

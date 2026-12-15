@@ -350,14 +350,21 @@ def validate(spec):
             if not node.get("transmembrane"):
                 raise ValueError(f"node {node['id']} with membrane_id must declare transmembrane: true")
             membrane = membranes[membrane_id]
+            node_cx = node["x"] + node["width"] / 2
+            node_cy = node["y"] + node["height"] / 2
             if membrane["orientation"] == "horizontal":
                 crosses = node["y"] < membrane["y"] and node["y"] + node["height"] > membrane["y"] + membrane["height"]
-                centered = membrane["y"] <= node["y"] + node["height"] / 2 <= membrane["y"] + membrane["height"]
+                centered = math.isclose(node_cy, membrane["y"] + membrane["height"] / 2, abs_tol=0.01)
+                along_membrane = membrane["x"] <= node_cx <= membrane["x"] + membrane["width"]
             else:
                 crosses = node["x"] < membrane["x"] and node["x"] + node["width"] > membrane["x"] + membrane["width"]
-                centered = membrane["x"] <= node["x"] + node["width"] / 2 <= membrane["x"] + membrane["width"]
-            if not crosses or not centered:
-                raise ValueError(f"transmembrane node {node['id']} must cross and be centered on membrane {membrane_id}")
+                centered = math.isclose(node_cx, membrane["x"] + membrane["width"] / 2, abs_tol=0.01)
+                along_membrane = membrane["y"] <= node_cy <= membrane["y"] + membrane["height"]
+            if not crosses or not centered or not along_membrane:
+                raise ValueError(
+                    f"transmembrane node {node['id']} must cross and be centered on the midline of membrane {membrane_id}, "
+                    "and lie within its longitudinal span"
+                )
         elif node.get("transmembrane"):
             raise ValueError(f"transmembrane node {node['id']} needs membrane_id")
         node["shape"] = node.get("shape", "rounded_rect")
@@ -438,6 +445,25 @@ def validate(spec):
             raise ValueError(f"legend {item['id']} needs a label")
         if "color" in item and str(item["color"]) != relation_colors[item["relation"]]:
             raise ValueError(f"legend {item['id']} color differs from its represented relation")
+
+    def require_box_inside(item, kind):
+        if (item["x"] < 0 or item["y"] < 0 or item["x"] + item["width"] > width
+                or item["y"] + item["height"] > height):
+            raise ValueError(f"{kind} {item['id']} extends outside the declared canvas")
+
+    for kind in ("groups", "membranes", "nodes"):
+        for item in collections[kind]:
+            require_box_inside(item, kind[:-1])
+    for annotation in collections["annotations"]:
+        if not (0 <= float(annotation["x"]) <= width and 0 <= float(annotation["y"]) <= height):
+            raise ValueError(f"annotation {annotation['id']} anchor lies outside the declared canvas")
+    node_list = list(nodes.values())
+    for index, first in enumerate(node_list):
+        for second in node_list[index + 1:]:
+            overlap_x = min(first["x"] + first["width"], second["x"] + second["width"]) - max(first["x"], second["x"])
+            overlap_y = min(first["y"] + first["height"], second["y"] + second["height"]) - max(first["y"], second["y"])
+            if overlap_x > 0.01 and overlap_y > 0.01:
+                raise ValueError(f"nodes {first['id']} and {second['id']} overlap; revise the explicit layout")
     return collections, source_ids
 
 
@@ -495,7 +521,7 @@ def build(spec):
             if not (group["x"] <= node["x"] and group["y"] <= node["y"] and
                     group["x"] + group["width"] >= node["x"] + node["width"] and
                     group["y"] + group["height"] >= node["y"] + node["height"]):
-                warnings.append(f"node {node_id} geometry extends outside declared group {group['id']}")
+                raise ValueError(f"node {node_id} geometry extends outside declared group {group['id']}")
 
     for membrane in collections["membranes"]:
         item = ET.SubElement(membrane_layer, svg_tag("g"), {
@@ -539,12 +565,9 @@ def build(spec):
             start = boundary_point(source, control)
             marker_tip = boundary_point(target, control)
             tangent = (marker_tip[0] - control[0], marker_tip[1] - control[1])
+            # The shaft meets the inhibition bar at its midpoint.  Shortening
+            # the shaft would create a false visual disconnect.
             end = marker_tip
-            if edge["relation"] == "inhibition":
-                length = math.hypot(*tangent)
-                if length < 1e-9:
-                    raise ValueError(f"edge {edge['id']} has an undefined inhibition tangent")
-                end = (end[0] - tangent[0] / length * 6, end[1] - tangent[1] / length * 6)
             path_data = f"M {fmt(start[0])} {fmt(start[1])} Q {fmt(control[0])} {fmt(control[1])} {fmt(end[0])} {fmt(end[1])}"
             label_x = 0.25 * start[0] + 0.5 * control[0] + 0.25 * end[0]
             label_y = 0.25 * start[1] + 0.5 * control[1] + 0.25 * end[1]
@@ -553,14 +576,29 @@ def build(spec):
             marker_tip = boundary_point(target, source_center)
             tangent = (marker_tip[0] - start[0], marker_tip[1] - start[1])
             end = marker_tip
-            if edge["relation"] == "inhibition":
-                length = math.hypot(*tangent)
-                if length < 1e-9:
-                    raise ValueError(f"edge {edge['id']} has an undefined inhibition tangent")
-                end = (end[0] - tangent[0] / length * 6, end[1] - tangent[1] / length * 6)
             path_data = f"M {fmt(start[0])} {fmt(start[1])} L {fmt(end[0])} {fmt(end[1])}"
             label_x = (start[0] + end[0]) / 2
             label_y = (start[1] + end[1]) / 2
+
+        geometry_points = [start, marker_tip] + ([control] if curve else [])
+        for point in geometry_points:
+            if not (0 <= point[0] <= width and 0 <= point[1] <= height):
+                raise ValueError(f"edge {edge['id']} path/control geometry extends outside the canvas")
+        for sample_index in range(41):
+            t = sample_index / 40
+            if curve:
+                point = (
+                    (1 - t) ** 2 * start[0] + 2 * (1 - t) * t * control[0] + t ** 2 * end[0],
+                    (1 - t) ** 2 * start[1] + 2 * (1 - t) * t * control[1] + t ** 2 * end[1],
+                )
+            else:
+                point = (start[0] + t * (end[0] - start[0]), start[1] + t * (end[1] - start[1]))
+            for other_id, other in nodes.items():
+                if other_id in {edge["from"], edge["to"]}:
+                    continue
+                if (other["x"] + 1 < point[0] < other["x"] + other["width"] - 1
+                        and other["y"] + 1 < point[1] < other["y"] + other["height"] - 1):
+                    raise ValueError(f"edge {edge['id']} crosses unrelated node {other_id}; reroute it explicitly")
         color = str(edge.get("color", "#333333"))
         relation = edge["relation"]
         attrs = {
@@ -575,7 +613,13 @@ def build(spec):
         if relation in DASH_PATTERNS:
             attrs["stroke-dasharray"] = DASH_PATTERNS[relation]
         ET.SubElement(edge_layer, svg_tag("path"), attrs)
-        add_endpoint_marker(edge_layer, edge["id"], relation, marker_tip, tangent, color, edge["stroke_width"])
+        marker_id = add_endpoint_marker(edge_layer, edge["id"], relation, marker_tip, tangent, color, edge["stroke_width"])
+        if marker_id:
+            marker_element = next(item for item in edge_layer if item.get("id") == marker_id)
+            coordinates = [float(value) for value in re.findall(r"-?\d+(?:\.\d+)?", marker_element.get("d", ""))]
+            for x_coord, y_coord in zip(coordinates[0::2], coordinates[1::2]):
+                if not (0 <= x_coord <= width and 0 <= y_coord <= height):
+                    raise ValueError(f"edge {edge['id']} endpoint marker extends outside the canvas")
         label_text = edge.get("label") or MODIFICATION_LABELS.get(relation)
         if label_text:
             offset = number(edge.get("label_offset", -12), f"edge {edge['id']}.label_offset")
@@ -591,7 +635,9 @@ def build(spec):
         if node.get("entity_type"):
             item.set("data-entity-type", node["entity_type"])
         if node.get("identifiers"):
-            item.set("data-identifiers", " ".join(node["identifiers"]))
+            # JSON preserves aliases containing whitespace or Unicode without
+            # changing their identity during independent audit.
+            item.set("data-identifiers", json.dumps(node["identifiers"], ensure_ascii=False, separators=(",", ":")))
         if node.get("membrane_id"):
             item.set("data-membrane-id", node["membrane_id"])
             item.set("data-transmembrane", "true")
@@ -622,8 +668,8 @@ def build(spec):
         approximate_width = max(len(line) for line in node["label"].split("\n")) * font_size * 0.58
         if approximate_width > node["width"] - 16:
             warnings.append(f"node {node['id']} label may overflow; inspect rendered preview")
-        if node["x"] < 0 or node["y"] < 0 or node["x"] + node["width"] > width or node["y"] + node["height"] > height:
-            warnings.append(f"node {node['id']} extends outside canvas")
+        # Canvas bounds and node overlap are rejected during validation; the
+        # remaining label warning is approximate and requires rendered review.
 
     for annotation in collections["annotations"]:
         role = annotation.get("role", "scientific")
@@ -639,6 +685,8 @@ def build(spec):
     if legend:
         x = number(spec.get("legend_x", 45), "legend_x")
         y = number(spec.get("legend_y", height - 42), "legend_y")
+        if x < 0 or y < 0 or y > height:
+            raise ValueError("relation legend origin lies outside the canvas")
         for item in legend:
             relation = item["relation"]
             color = legend_colors[relation]
@@ -654,7 +702,7 @@ def build(spec):
                      number(item.get("font_size", size * 0.85), "legend font_size"), family, anchor="start")
             x += max(170, 85 + len(item["label"]) * size * 0.55)
         if x > width:
-            warnings.append("legend may extend outside canvas; set legend coordinates or reduce entries")
+            raise ValueError("relation legend exceeds the canvas; set coordinates, wrap entries, or enlarge the canvas")
 
     if collections["encodings"]:
         encoding_y = number(spec.get("encoding_legend_y", height - 42 - (52 if legend else 0)), "encoding_legend_y")
@@ -674,9 +722,11 @@ def build(spec):
                 swatch_width = 30
                 swatch_height = 18
                 if encoding["channel"] == "width":
-                    swatch_width = min(50, max(8, float(style)))
+                    swatch_width = float(style)
                 if encoding["channel"] == "height":
-                    swatch_height = min(36, max(8, float(style)))
+                    swatch_height = float(style)
+                if encoding_y - swatch_height / 2 < 0 or encoding_y + swatch_height / 2 > height:
+                    raise ValueError(f"encoding legend {encoding['id']} swatch extends outside the canvas vertically")
                 attrs = {
                     "id": swatch_id, "x": fmt(encoding_x), "y": fmt(encoding_y - swatch_height / 2),
                     "width": fmt(swatch_width), "height": fmt(swatch_height),
@@ -692,8 +742,10 @@ def build(spec):
                          number(encoding.get("font_size", size * 0.75), "encoding item font_size"), family, anchor="start")
                 encoding_x += swatch_width + max(62, len(entry["label"]) * size * 0.5 + 24)
             if encoding_x > width:
-                warnings.append(f"encoding legend {encoding['id']} may extend outside canvas")
+                raise ValueError(f"encoding legend {encoding['id']} exceeds the canvas; revise its layout")
             encoding_y += 48
+        if encoding_y - 48 > height:
+            raise ValueError("encoding legend extends below the canvas")
 
     ET.indent(root, space="  ")
     xml_bytes = ET.tostring(root, encoding="utf-8", xml_declaration=True)

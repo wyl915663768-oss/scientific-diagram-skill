@@ -4,12 +4,14 @@
 import argparse
 import csv
 import hashlib
+import io
 import json
 import math
 import os
 from pathlib import Path
 import platform
 import sys
+import tempfile
 import warnings
 import xml.etree.ElementTree as ET
 
@@ -30,14 +32,14 @@ def read_rows(path):
     elif path.suffix.lower() in {".csv", ".tsv"}:
         delimiter = "\t" if path.suffix.lower() == ".tsv" else ","
         text = raw.decode("utf-8-sig")
-        reader = csv.reader(text.splitlines(), delimiter=delimiter)
+        reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
         try:
             header = next(reader)
         except StopIteration as exc:
             raise ValueError("source data has no header") from exc
         if any(not field for field in header) or len(header) != len(set(header)):
             raise ValueError("CSV/TSV headers must be nonempty and unique")
-        rows = list(csv.DictReader(text.splitlines(), delimiter=delimiter))
+        rows = list(csv.DictReader(io.StringIO(text, newline=""), delimiter=delimiter))
         if any(None in row or any(value is None for value in row.values()) for row in rows):
             raise ValueError("CSV/TSV rows must match the header without missing or extra fields")
     else:
@@ -77,12 +79,28 @@ def assert_distinct_paths(named_paths):
                 raise ValueError(f"{first_name} and {second_name} refer to the same file")
 
 
+def write_atomic(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(prefix=path.name + "-", dir=path.parent, delete=False) as handle:
+            temporary = Path(handle.name)
+            handle.write(data)
+        os.replace(temporary, path)
+        temporary = None
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--spec", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--manifest", required=True)
     args = parser.parse_args()
+    staged_output = None
     try:
         spec_path = Path(args.spec).resolve()
         spec_raw = spec_path.read_bytes()
@@ -227,11 +245,13 @@ def main():
         axis.spines[["top", "right"]].set_visible(False)
         figure.tight_layout()
         output.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(prefix=output.name + "-", suffix=".svg", dir=output.parent, delete=False) as handle:
+            staged_output = Path(handle.name)
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            figure.savefig(output, format="svg", metadata={"Date": None})
+            figure.savefig(staged_output, format="svg", metadata={"Date": None})
         plt.close(figure)
-        tree = ET.parse(output)
+        tree = ET.parse(staged_output)
         root = tree.getroot()
         root.set("data-source-ids", " ".join(source_ids))
         root.set("data-chart-type", chart_type)
@@ -249,12 +269,13 @@ def main():
         duplicates = sorted({item for item in emitted_ids if emitted_ids.count(item) > 1})
         if duplicates:
             raise ValueError(f"chart SVG contains duplicate IDs: {duplicates[:20]}")
-        tree.write(output, encoding="utf-8", xml_declaration=True)
+        tree.write(staged_output, encoding="utf-8", xml_declaration=True)
+        ET.parse(staged_output)
         warning_messages = [str(item.message) for item in caught]
         manifest = {
             "status": "complete", "specification": str(spec_path), "spec_sha256": sha256(spec_raw),
             "data": str(data_path.resolve()), "data_sha256": sha256(data_raw),
-            "output": str(output.resolve()), "output_sha256": sha256(output.read_bytes()),
+            "output": str(output.resolve()), "output_sha256": sha256(staged_output.read_bytes()),
             "row_count": len(prepared), "chart_type": chart_type,
             "mapping": {"x": x_field, "y": y_field, "category": category_field, "x_type": x_type},
             "categories": [mapping_by_value[value] for value in ordered],
@@ -264,13 +285,32 @@ def main():
             "runtime": {"python": platform.python_version(), "matplotlib": matplotlib.__version__, "numpy": np.__version__},
             "visual_check": "required; not performed by plotter"
         }
-        manifest_path.parent.mkdir(parents=True, exist_ok=True)
-        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         if sha256(spec_path.read_bytes()) != sha256(spec_raw) or sha256(data_path.read_bytes()) != sha256(data_raw):
             raise RuntimeError("specification or source data changed during plotting; refusing success")
+        previous_output = output.read_bytes() if output.exists() else None
+        previous_manifest = manifest_path.read_bytes() if manifest_path.exists() else None
+        try:
+            write_atomic(output, staged_output.read_bytes())
+            write_atomic(manifest_path, (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+            if sha256(spec_path.read_bytes()) != sha256(spec_raw) or sha256(data_path.read_bytes()) != sha256(data_raw):
+                raise RuntimeError("specification or source data changed while writing; refusing success")
+        except Exception:
+            if previous_output is None:
+                output.unlink(missing_ok=True)
+            else:
+                write_atomic(output, previous_output)
+            if previous_manifest is None:
+                manifest_path.unlink(missing_ok=True)
+            else:
+                write_atomic(manifest_path, previous_manifest)
+            raise
+        finally:
+            staged_output.unlink(missing_ok=True)
         print(json.dumps({"status": "complete", "output": str(output), "rows": len(prepared), "warnings": warning_messages}))
         return 0
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError, json.JSONDecodeError, UnicodeError) as exc:
+        if staged_output is not None:
+            staged_output.unlink(missing_ok=True)
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

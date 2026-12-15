@@ -55,7 +55,7 @@
     }
   ],
   "edges": [
-    {"id": "assembly-1", "from": "feed", "to": "pump", "kind": "assembly", "direction": "none", "from_port": "outlet", "to_port": "inlet", "waypoints": [], "source_ids": ["SYNTHETIC"]},
+    {"id": "assembly-1", "from": "feed", "to": "pump", "kind": "assembly", "direction": "none", "from_port": "outlet", "to_port": "inlet", "waypoints": [], "qualifier_disposition": "The nondirected assembly line and Physical assembly legend explicitly state no material direction.", "source_ids": ["SYNTHETIC"]},
     {"id": "flow-1", "from": "pump", "to": "reactor", "kind": "material", "direction": "forward", "from_port": "outlet", "to_port": "inlet", "waypoints": [], "source_ids": ["SYNTHETIC"]},
     {"id": "flow-2", "from": "reactor", "to": "collector", "kind": "material", "direction": "forward", "from_port": "product", "to_port": "inlet", "waypoints": [], "label": "product", "source_ids": ["SYNTHETIC"]},
     {"id": "control-1", "from": "controller", "to": "pump", "kind": "signal", "direction": "forward", "from_port": "signal", "to_port": "control", "waypoints": [], "source_ids": ["SYNTHETIC"]},

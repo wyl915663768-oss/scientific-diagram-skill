@@ -56,7 +56,7 @@ Create `/app/work/evidence.json` using [references/evidence-and-layout.md](refer
 | A and B are parallel alternatives | same-level branches, no edge between them | upstream/downstream chain |
 | A feeds back to an upstream entity | evidenced curved/return path to the exact target | a loop added to balance the layout |
 
-`A -> B` always stores A as subject/from and B as object/to. The endpoint marker belongs at B. A downward expression change alone does not establish direct inhibition; phosphorylation alone does not establish activation. Preserve conditions and qualifiers when omission changes the claim.
+`A -> B` always stores A as subject/from and B as object/to. The endpoint marker belongs at B. A downward expression change alone does not establish direct inhibition; phosphorylation alone does not establish activation. Preserve conditions and qualifiers when omission changes the claim. Put them in the visible edge label, or retain the original ledger value and record a concrete `condition_disposition`/`qualifier_disposition` in the resolved edge specification; a missing qualifier must not be silently replaced by an empty disposition.
 
 If sources conflict, retain both records and follow stated source priority. Without one, omit the disputed claim or deliver a qualified partial figure. Mark unavoidable interpretations `inferred: true`, expose them in `exceptions`/`uncertainty`, and qualify or exclude them visually.
 
@@ -67,7 +67,7 @@ For a new mechanism/pathway, use the schema in [references/specification.md](ref
 ### Compartment and membrane constraints
 
 - Use `groups` for extracellular space, cytosol, nucleus, organelles, complexes or other source-supported containers. `group.contains` and each `node.group` must agree.
-- Use `membranes` for a biological membrane. A transmembrane receptor or channel declares `transmembrane: true` and `membrane_id`; its geometry must cross and be centered on that membrane. Do not place it wholly inside one side.
+- Use `membranes` for a biological membrane and declare that membrane in the ledger with `entity_type: "membrane"`. A transmembrane receptor or channel declares `transmembrane: true` and `membrane_id`; its geometry must cross the band, align to its midline, and lie within its longitudinal span. Do not place it wholly inside one side or beyond either membrane end.
 - A transport edge must connect the evidenced entities or localization states. Check that the rendered path and compartments express the same direction; layout convenience never reverses transport.
 - Use one dominant reading direction. Keep parallel branches separate and feedback outside the main path where possible. Split an overcrowded figure into source-supported panels instead of dropping required biology.
 
@@ -75,7 +75,7 @@ For a new mechanism/pathway, use the schema in [references/specification.md](ref
 
 Use `encodings` for expression, significance, confidence, time or other actual source values. Supported channels are `fill`, `stroke`, `stroke_width`, `width` and `height`; categorical mappings support all channels, and linear interpolation supports `fill`.
 
-- Give every encoding a stable ID, legend label, source IDs, units/conditions in the evidence mapping, and explicit categories or stops.
+- Give every encoding a stable ID, legend label, source IDs, and explicit categories or stops. Its evidence mapping must have a nonempty source `locator`, `unit` (including an explicit categorical/no-unit statement), and `transform`; record conditions where they affect interpretation.
 - Add an evidence `data_mappings` item whose `element_id` equals the encoding ID and whose `fields.channel` matches the specification.
 - Attach values only to source-supported nodes. Do not impute, normalize, aggregate or assign an unrecorded scale. Unknown categories and out-of-domain values fail rather than receiving a plausible color.
 - Keep node styles and encoding declarations consistent. Every declared encoding must be used and appear in the legend; unused or mismatched legend entries fail.
@@ -97,7 +97,7 @@ python3 "$SKILL_DIR/scripts/audit_schematic.py" \
   --manifest /app/output/build-manifest.json --output /app/output/schematic-audit.json
 ```
 
-The builder preserves editable text, layers, groups, membrane bands, nodes, paths and explicit endpoint markers. Explicit arrowheads/inhibition bars are used instead of renderer-dependent `marker-end`, so export backends cannot silently remove relation semantics. The independent audit checks IDs, labels, entity/membrane metadata, containment, geometry, direction, relation markers, dash patterns, data styles and legends. It does not decide whether the source interpretation is correct.
+The builder preserves editable text, layers, groups, membrane bands, nodes, paths and explicit endpoint markers. Explicit arrowheads/inhibition bars are used instead of renderer-dependent `marker-end`, and an inhibition shaft meets the bar rather than stopping short. The independent audit checks IDs, visible labels, entity/membrane metadata, containment, canvas bounds, node overlap, unintended third-node crossings, geometry, direction, relation markers, dash patterns, exact data-style swatches and legends. It does not decide whether the source interpretation is correct.
 
 ### B. Source-preserving edit of an existing SVG
 
@@ -109,7 +109,7 @@ python3 "$SKILL_DIR/scripts/edit_svg.py" \
   --output /app/output/figure.edited.svg --manifest /app/output/edit-manifest.json
 ```
 
-Preserve untouched IDs, groups, text objects and source artwork. Compare original and edited renders. If input is raster-only, do not call it editable: reconstruct only from sufficient evidence, label the reconstruction and retain the original. For Office/native formats, use an actual compatible editor and render real PDF/PNG previews.
+Preserve untouched IDs, groups, text objects and source artwork. The editor reparses the exact serialized XML before publication, rejects malformed names/control characters and ambiguous mixed text/tspan replacement, and restores prior outputs if the paired write fails. Compare original and edited renders. If input is raster-only, do not call it editable: reconstruct only from sufficient evidence, label the reconstruction and retain the original. For Office/native formats, use an actual compatible editor and render real PDF/PNG previews.
 
 ### C. Source-data chart or chart-data update
 
@@ -138,7 +138,9 @@ python3 "$SKILL_DIR/scripts/export_svg.py" \
   --png --pdf --dpi 300 --timeout-seconds 240 --report /app/output/export-report.json
 ```
 
-Read back the SVG, PNG and PDF. Use `pdfinfo`/`pdffonts` when available and rasterize the PDF for inspection. Inspect the latest final-size PNG and PDF preview for:
+Pass only the required `--png`/`--pdf` flags. For an explicitly SVG-only request, omit the export report and bind visual review to the current `svg_sha256`; do not invent PNG/PDF requirements. CairoSVG, Inkscape, `rsvg-convert`, and LibreOffice are supported when actually operational. Set `SVG_LIBREOFFICE` to a real executable when LibreOffice is not on `PATH`. LibreOffice fallback records actual pixel dimensions and `dpi_applied: false`; it does not satisfy an exact DPI requirement without separate evidence.
+
+Read back the SVG and each requested export. Use `pdfinfo`/`pdffonts` when available and rasterize the PDF for inspection. Inspect the latest final-size PNG and PDF preview for:
 
 - every required entity, relation, branch, feedback loop, compartment, membrane, value, unit and condition;
 - correct direction and target markers, including activation versus inhibition and transport versus modification;
@@ -168,6 +170,8 @@ python3 "$SKILL_DIR/scripts/audit_delivery.py" \
   --output /app/output/delivery-audit.json --downgrade-on-error
 ```
 
+Finalization is transactional: all candidate artifacts and original contract types are checked in a staging directory before commit, and touched files are restored if commit fails. Scientific and visual reviews must be separate reports bound to the exact current specification/SVG and each requested export; a hash matching some unrelated artifact is insufficient. The independent audit must not overwrite a source or declared artifact through a path or hardlink alias.
+
 For an SVG edit, use its edited SVG/manifest, `--topology-not-applicable`, and `--extra-artifact edit_operations=/app/work/edits.json`. For charts, use the chart spec/manifest and `--topology-not-applicable`.
 
 The finalizer preserves the original contract and populates these common biological fields when declared:
@@ -189,7 +193,7 @@ For every discrepancy, repeat the full loop: correct evidence or specification, 
 - `blocked`: missing material or a required scientific choice prevents a usable figure.
 - `failed`: no usable requested figure could be produced.
 
-Distinguish missing material, ambiguous names, source conflict, unavailable renderer/font and unavailable visual inspection. `blocked`/`failed` may have no figure; retain an initialized contract-preserving result and run the delivery audit without invoking the figure finalizer on a nonexistent source. Structural or export success never upgrades an unreviewed figure to `complete`.
+Distinguish missing material, ambiguous names, source conflict, unavailable renderer/font and unavailable visual inspection. Every `partial`/`blocked`/`failed` result needs at least one actionable unresolved uncertainty with `kind`, `detail`, `impact`, `resolution`, and `resolved: false`; a manually selected noncomplete outcome also needs a specific `--summary`. `blocked`/`failed` may have no figure; retain an initialized contract-preserving result and run the delivery audit without invoking the figure finalizer on a nonexistent source. Structural or export success never upgrades an unreviewed figure to `complete`.
 
 ## 8. Synthetic invocation, reuse and limits
 

@@ -38,7 +38,7 @@
     }
   ],
   "edges": [
-    {"id": "assembly-1", "from": "feed", "from_port": "outlet", "to": "pump", "to_port": "inlet", "kind": "assembly", "direction": "none", "source_ids": ["SYNTHETIC"]},
+    {"id": "assembly-1", "from": "feed", "from_port": "outlet", "to": "pump", "to_port": "inlet", "kind": "assembly", "direction": "none", "qualifier_disposition": "The nondirected assembly geometry explicitly excludes a material-direction claim.", "source_ids": ["SYNTHETIC"]},
     {"id": "flow-1", "from": "pump", "from_port": "outlet", "to": "reactor", "to_port": "inlet", "kind": "material", "direction": "forward", "source_ids": ["SYNTHETIC"]},
     {"id": "flow-2", "from": "reactor", "from_port": "product", "to": "collector", "to_port": "inlet", "kind": "material", "direction": "forward", "source_ids": ["SYNTHETIC"]},
     {"id": "control-1", "from": "controller", "from_port": "signal", "to": "pump", "to_port": "control", "kind": "signal", "direction": "forward", "source_ids": ["SYNTHETIC"]},

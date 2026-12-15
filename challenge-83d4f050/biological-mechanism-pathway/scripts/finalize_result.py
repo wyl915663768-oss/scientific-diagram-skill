@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 from init_result import contract_fields
+from audit_delivery import validate_schema
 
 
 def sha256(path):
@@ -30,6 +31,41 @@ def atomic_write_json(path, payload):
     finally:
         if temporary is not None and temporary.exists():
             temporary.unlink()
+
+
+def commit_generation(staging, base, result_path, result):
+    """Commit one validated generation, restoring every touched file on failure."""
+    staged_files = sorted(path for path in staging.rglob("*") if path.is_file())
+    backup = Path(tempfile.mkdtemp(prefix=".finalizer-backup-", dir=base.parent))
+    touched = []
+    try:
+        for staged in staged_files:
+            relative = staged.relative_to(staging)
+            target = base / relative
+            if target.resolve() == result_path.resolve():
+                raise ValueError("staged artifact would overwrite the active result")
+            backup_path = backup / relative
+            existed = target.exists()
+            if existed and not target.is_file():
+                raise ValueError(f"artifact destination is not a regular file: {target}")
+            if existed and sha256(target) == sha256(staged):
+                continue
+            backup_path.parent.mkdir(parents=True, exist_ok=True)
+            if existed:
+                shutil.copy2(target, backup_path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            touched.append((target, backup_path, existed))
+            os.replace(staged, target)
+        atomic_write_json(result_path, result)
+    except Exception:
+        for target, backup_path, existed in reversed(touched):
+            if existed and backup_path.is_file():
+                os.replace(backup_path, target)
+            elif not existed and target.exists():
+                target.unlink()
+        raise
+    finally:
+        shutil.rmtree(backup)
 
 
 def load_json(path, required=True):
@@ -62,8 +98,8 @@ def copy_into(path, base, preferred_name, protected=None):
     if protected is not None and target == Path(protected).resolve():
         raise ValueError(f"artifact copy would overwrite or self-declare the active result: {target}")
     if source != target:
-        if target.exists() and os.path.samefile(source, target):
-            raise ValueError(f"source and target refer to the same file: {source}")
+        if target.exists():
+            raise ValueError(f"duplicate or colliding staged artifact target: {target}")
         before = sha256(source)
         temporary = None
         try:
@@ -79,8 +115,8 @@ def copy_into(path, base, preferred_name, protected=None):
     return target
 
 
-def artifact_record(path, base):
-    return {"path": relative_path(path, base), "sha256": sha256(path)}
+def artifact_record(path, staging):
+    return {"path": relative_path(path, staging), "sha256": sha256(path)}
 
 
 def typed_value(schema, record, many=False):
@@ -92,20 +128,16 @@ def typed_value(schema, record, many=False):
         item_type = item_schema.get("type") if isinstance(item_schema, dict) else None
         return records if item_type == "object" else [item["path"] for item in records]
     if not records:
+        if "object" in types:
+            return {}
+        if "string" in types:
+            return ""
         return None
     if len(records) != 1:
         raise ValueError("contract field accepts one value but multiple exports were produced")
     if "object" in types:
         return records[0]
     return records[0]["path"]
-
-
-def review_path(review, key, base):
-    value = review.get(key)
-    if not value:
-        return None
-    path = Path(value)
-    return path if path.is_absolute() else base / path
 
 
 def main():
@@ -127,6 +159,7 @@ def main():
     parser.add_argument("--summary")
     parser.add_argument("--outcome", choices=["auto", "partial", "blocked", "failed"], default="auto")
     args = parser.parse_args()
+    staging = None
     try:
         case = load_json(args.case)
         result_path = Path(args.result).resolve()
@@ -136,6 +169,7 @@ def main():
         spec = load_json(spec_path)
         base = result_path.parent
         base.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix=".finalizer-staging-", dir=base.parent))
         expected_id = case.get("case_id", case.get("id"))
         if result.get("case_id") != expected_id:
             raise ValueError("result case_id does not match the case")
@@ -144,8 +178,9 @@ def main():
         if source_path.suffix.lower() != ".svg" or not source_path.is_file():
             raise ValueError("editable source must be an existing SVG")
         source_hash = sha256(source_path)
-        spec_copy = copy_into(spec_path, base, "figure.spec.json", protected=result_path)
-        evidence_copy = copy_into(Path(args.evidence), base, "evidence.json", protected=result_path)
+        source_copy = copy_into(source_path, staging, "figure.svg", protected=result_path)
+        spec_copy = copy_into(spec_path, staging, "figure.spec.json", protected=result_path)
+        evidence_copy = copy_into(Path(args.evidence), staging, "evidence.json", protected=result_path)
         spec_hash = sha256(spec_copy)
         evidence_hash = sha256(evidence_copy)
         manifests = []
@@ -158,19 +193,28 @@ def main():
                 raise ValueError(f"stale edit manifest: {manifest_path}")
             if manifest.get("spec_sha256") and manifest["spec_sha256"] != sha256(spec_path):
                 raise ValueError(f"manifest specification is stale: {manifest_path}")
-            manifests.append(copy_into(manifest_path, base, manifest_path.name, protected=result_path))
+            manifests.append(copy_into(manifest_path, staging, manifest_path.name, protected=result_path))
         export_report = load_json(args.export_report, required=False)
         exports = []
         export_failures = []
         constraints = evidence.get("constraints", {})
-        declared_formats = constraints.get("formats", []) if isinstance(constraints, dict) else []
-        required_formats = {str(fmt).lower().lstrip(".") for fmt in declared_formats} & {"png", "pdf"} if isinstance(declared_formats, list) else set()
+        declared_formats = constraints.get("formats") if isinstance(constraints, dict) else None
+        if not isinstance(declared_formats, list) or not declared_formats:
+            raise ValueError("evidence.constraints.formats must explicitly declare at least svg, png, or pdf")
+        normalized_formats = [str(fmt).lower().lstrip(".") for fmt in declared_formats]
+        if any(fmt not in {"svg", "png", "pdf"} for fmt in normalized_formats) or len(normalized_formats) != len(set(normalized_formats)):
+            raise ValueError("evidence.constraints.formats contains an unsupported or duplicate format")
+        required_formats = set(normalized_formats) & {"png", "pdf"}
         if export_report:
             if export_report.get("input_sha256") != source_hash:
                 raise ValueError("export report does not match the current editable source")
             for item in export_report.get("exports", []):
                 path = Path(item["path"]).resolve()
-                fmt = item.get("format", path.suffix.lstrip("."))
+                fmt = str(item.get("format", path.suffix.lstrip("."))).lower().lstrip(".")
+                if fmt not in {"png", "pdf"}:
+                    raise ValueError(f"unsupported export format in report: {fmt!r}")
+                if any(existing["format"] == fmt for existing in exports) or any(existing["format"] == fmt for existing in export_failures):
+                    raise ValueError(f"duplicate export format in report: {fmt}")
                 if item.get("status") != "complete" or not path.is_file() or path.stat().st_size == 0:
                     export_failures.append({
                         "format": fmt,
@@ -179,18 +223,17 @@ def main():
                     continue
                 if item.get("sha256") and item["sha256"] != sha256(path):
                     raise ValueError(f"export hash is stale: {path}")
-                retained = copy_into(path, base, f"figure.{fmt}", protected=result_path)
-                exports.append({"format": fmt, **artifact_record(retained, base), "renderer": item.get("renderer")})
+                retained = copy_into(path, staging, f"figure.{fmt}", protected=result_path)
+                exports.append({"format": fmt, **artifact_record(retained, staging), "renderer": item.get("renderer")})
             if export_report.get("status") != "complete" and not export_report.get("exports"):
                 export_failures.append({"format": "all", "detail": export_report.get("error", "export did not complete")})
-            manifests.append(copy_into(Path(args.export_report), base, Path(args.export_report).name, protected=result_path))
-        if not required_formats and export_report:
-            required_formats = {str(item.get("format", "")).lower() for item in export_report.get("exports", [])} & {"png", "pdf"}
+            manifests.append(copy_into(Path(args.export_report), staging, Path(args.export_report).name, protected=result_path))
         successful_formats = {item["format"] for item in exports}
         failed_formats = {item["format"] for item in export_failures}
         for fmt in sorted(required_formats - successful_formats - failed_formats):
             export_failures.append({"format": fmt, "detail": f"required {fmt.upper()} export is absent from the export report"})
-        export_passed = bool(exports) and required_formats <= successful_formats and not export_failures and bool(export_report) and export_report.get("status") == "complete"
+        export_passed = (required_formats <= successful_formats and not export_failures
+                         and (not required_formats or (bool(export_report) and export_report.get("status") == "complete")))
         evidence_audit = load_json(args.evidence_audit, required=False)
         topology_audit = load_json(args.topology_audit, required=False)
         if args.topology_not_applicable and args.topology_audit:
@@ -199,18 +242,18 @@ def main():
         scientific = load_json(args.scientific_review, required=False) or {}
 
         artifacts = {
-            "editable_source": relative_path(source_path, base),
-            "specification": relative_path(spec_copy, base),
-            "evidence_ledger": relative_path(evidence_copy, base),
-            "manifests": [relative_path(path, base) for path in manifests]
+            "editable_source": relative_path(source_copy, staging),
+            "specification": relative_path(spec_copy, staging),
+            "evidence_ledger": relative_path(evidence_copy, staging),
+            "manifests": [relative_path(path, staging) for path in manifests]
         }
         audits = []
         for label, path in (("evidence", args.evidence_audit), ("topology", args.topology_audit),
                             ("visual_review", args.visual_review), ("scientific_review", args.scientific_review)):
             if path:
-                copied = copy_into(Path(path), base, Path(path).name, protected=result_path)
-                audits.append(relative_path(copied, base))
-                artifacts[f"{label}_report"] = relative_path(copied, base)
+                copied = copy_into(Path(path), staging, Path(path).name, protected=result_path)
+                audits.append(relative_path(copied, staging))
+                artifacts[f"{label}_report"] = relative_path(copied, staging)
         for export in exports:
             artifacts[f"preview_{export['format']}"] = export["path"]
         artifacts["delivery_audit"] = "delivery-audit.json"
@@ -219,8 +262,8 @@ def main():
             role, separator, raw_path = assignment.partition("=")
             if not separator or not role:
                 raise ValueError("--extra-artifact must be ROLE=PATH")
-            copied = copy_into(Path(raw_path), base, Path(raw_path).name, protected=result_path)
-            artifacts[role] = relative_path(copied, base)
+            copied = copy_into(Path(raw_path), staging, Path(raw_path).name, protected=result_path)
+            artifacts[role] = relative_path(copied, staging)
         artifacts["audits"] = audits
 
         source_records = []
@@ -325,7 +368,7 @@ def main():
             "structural": {"status": "external", "report": "delivery-audit.json",
                            "detail": "Independent structural verdict is produced after finalization"},
             "export": {"status": "passed" if export_passed else (export_report.get("status", "not_checked") if export_report else "not_checked"),
-                       "report": relative_path(Path(args.export_report).resolve(), base) if export_report else None,
+                       "report": Path(args.export_report).name if export_report else None,
                        "required_formats": sorted(required_formats)}
         })
 
@@ -338,17 +381,19 @@ def main():
                 "detail": issue.get("detail", issue.get("description", "Unresolved evidence-ledger issue")),
                 "impact": issue.get("impact", "completion status remains partial"),
                 "resolution": issue.get("resolution", "Resolve the evidence-ledger issue and rerun finalization"),
-                "origin": "evidence_ledger"
+                "resolved": False, "origin": "evidence_ledger"
             })
         automatic = []
         def limit(kind, detail, resolution):
             automatic.append({"kind": kind, "element_ids": [], "detail": detail, "impact": "completion status remains partial",
-                              "resolution": resolution, "origin": "finalize_result"})
-        if not exports:
-            limit("capability_failure", "No complete PNG/PDF exports are recorded", "Run export_svg.py with the required formats")
+                              "resolution": resolution, "resolved": False, "origin": "finalize_result"})
+        if required_formats and not exports:
+            limit("capability_failure", "No complete required PNG/PDF exports are recorded", "Run export_svg.py with the required formats")
         for failure in export_failures:
             limit("capability_failure", f"{str(failure['format']).upper()} export did not complete: {failure['detail']}",
                   "Resolve the reported renderer/export failure, rerun export, and inspect the new file")
+        if required_formats and not export_passed and not export_failures:
+            limit("capability_failure", "Export report is not complete for the required formats", "Rerun and verify the required exports")
         required_audits = [("evidence", evidence_audit)] if args.topology_not_applicable else [("evidence", evidence_audit), ("topology", topology_audit)]
         for name, report in required_audits:
             if not report or report.get("status") != "passed":
@@ -372,25 +417,31 @@ def main():
                               "detail": "Scientific review contains IDs absent from the final evidence/specification",
                               "impact": "completion status remains partial",
                               "resolution": "Review the current element IDs and remove stale or unknown IDs",
-                              "origin": "finalize_result"})
+                              "resolved": False, "origin": "finalize_result"})
         missing_verification = [record["element_id"] for record in element_records if record["status"] != "verified"]
         if missing_verification:
             automatic.append({"kind": "other", "element_ids": missing_verification, "detail": "Elements lack final scientific verification",
                               "impact": "completion status remains partial", "resolution": "Include these IDs in verified_elements after source comparison",
-                              "origin": "finalize_result"})
+                              "resolved": False, "origin": "finalize_result"})
         export_by_format = {item["format"]: item for item in exports}
         if visual.get("status") != "passed":
             limit("visual_check", "Rendered visual inspection is not passed", "Inspect the latest PNG/PDF and record the review")
         else:
-            for fmt in sorted(required_formats):
+            for fmt in sorted(required_formats or {"svg"}):
                 export = export_by_format.get(fmt)
-                if not export:
+                expected_visual_hash = source_hash if fmt == "svg" else (export or {}).get("sha256")
+                if fmt != "svg" and not export:
                     limit("capability_failure", f"Missing {fmt.upper()} export", f"Export and inspect {fmt.upper()}")
-                elif visual.get(f"{fmt}_sha256") != export["sha256"]:
+                elif visual.get(f"{fmt}_sha256") != expected_visual_hash:
                     limit("visual_check", f"Visual review is not bound to the current {fmt.upper()} hash",
                           f"Inspect the current {fmt.upper()} and record {fmt}_sha256")
+        if args.outcome in {"partial", "blocked", "failed"}:
+            if not args.summary or not args.summary.strip():
+                raise ValueError("manual partial/blocked/failed outcome requires a specific --summary reason")
+            if not manual_uncertainty and not automatic:
+                limit("other", args.summary, "Resolve the stated limitation before requesting complete status")
         unresolved = [item for item in manual_uncertainty if not item.get("resolved")]
-        can_complete = not automatic and not unresolved and exports and source_path.is_file()
+        can_complete = not automatic and not unresolved and source_copy.is_file()
         status = args.outcome
         if status == "auto":
             status = "complete" if can_complete else "partial"
@@ -404,13 +455,13 @@ def main():
             "checks": checks, "uncertainty": manual_uncertainty + automatic
         })
         fields, schemas = contract_fields(case)
-        source_contract = artifact_record(source_path, base)
+        source_contract = artifact_record(source_copy, staging)
         for field in fields:
             if field == "editable_source":
                 result[field] = typed_value(schemas.get(field), source_contract)
             elif field in {"exports", "export_artifact"}:
                 records = [{key: value for key, value in item.items() if key != "format"} for item in exports]
-                result[field] = typed_value(schemas.get(field), records, many=True) if records else []
+                result[field] = typed_value(schemas.get(field), records, many=True)
             elif field == "content_map":
                 schema_type = schemas.get(field, {}).get("type") if isinstance(schemas.get(field), dict) else None
                 if schema_type == "array":
@@ -433,11 +484,20 @@ def main():
             if "own16rubric" in result and result["own16rubric"] != original_rubric:
                 raise ValueError("own16rubric was changed")
             result["own16rubric"] = original_rubric
-        atomic_write_json(result_path, result)
+        contract_errors = []
+        for field in fields:
+            validate_schema(result.get(field), schemas.get(field), field, contract_errors, allow_placeholder=False)
+        if contract_errors:
+            raise ValueError("candidate result violates the original contract: " + " | ".join(contract_errors[:20]))
+        commit_generation(staging, base, result_path, result)
+        shutil.rmtree(staging)
+        staging = None
         print(json.dumps({"status": status, "result": str(result_path), "artifacts": len(artifacts),
                           "elements": len(element_records), "uncertainty": len(result["uncertainty"])}))
         return 0
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+        if staging is not None and staging.exists():
+            shutil.rmtree(staging)
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
